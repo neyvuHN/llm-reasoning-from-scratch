@@ -97,6 +97,49 @@ class PretrainDataset(Dataset):
         }
 
 
+class BinaryPretrainDataset(Dataset):
+    """
+    Memory-Mapped Dataset for pre-tokenized uint16 tokens.
+    Solves memory bottlenecks (40M tokens in ~80MB) and eliminates redundant tokenization overhead.
+    Follows Contract A:
+    input_ids: [t_0, t_1, ..., t_{T-1}]
+    labels:    [t_0, t_1, ..., t_{T-1}]
+    """
+
+    def __init__(self, bin_path: str, seq_len: int = 512):
+        if seq_len <= 1:
+            raise ValueError(f"seq_len must be > 1, got {seq_len}")
+        import os
+        import numpy as np
+
+        if not os.path.exists(bin_path):
+            raise FileNotFoundError(f"Binary dataset file not found: {bin_path}")
+        self.bin_path = bin_path
+        self.seq_len = seq_len
+        self.data = np.memmap(bin_path, dtype=np.uint16, mode="r")
+        self.num_samples = len(self.data) // seq_len
+        if self.num_samples == 0:
+            raise ValueError(
+                f"Binary token stream in {bin_path} ({len(self.data)}) is shorter than seq_len ({seq_len})."
+            )
+
+    def __len__(self) -> int:
+        return self.num_samples
+
+    def __getitem__(self, idx: int) -> Dict[str, torch.Tensor]:
+        import numpy as np
+
+        start = idx * self.seq_len
+        # Cast uint16 -> int64 for PyTorch embedding lookup
+        chunk = np.array(self.data[start : start + self.seq_len], dtype=np.int64)
+        input_ids = torch.from_numpy(chunk)
+        labels = input_ids.clone()
+        return {
+            "input_ids": input_ids,
+            "labels": labels,
+        }
+
+
 class SFTDataset(Dataset):
     """
     Dataset for Chain-of-Thought (M2) or Answer-Only (M1) SFT.

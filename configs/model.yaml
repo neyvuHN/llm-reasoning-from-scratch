@@ -39,6 +39,9 @@ model:
   dropout: 0.0
 
 training:
+  seq_len: 512
+  batch_size: 16
+  grad_accum_steps: 2
   precision: fp16
   optimizer: adamw
   learning_rate: 3.0e-4
@@ -46,6 +49,25 @@ training:
   beta1: 0.9
   beta2: 0.95
   grad_clip: 1.0
+  epochs: 1
+
+# Chiến lược mở rộng dữ liệu theo từng chặng (Data Slice Curriculum):
+# Chặng 1: 0 -> 200.000 stories (m0_200k_best.pt) ~2.5 tiếng
+# Chặng 2 (Tùy chọn): Resume từ m0_200k, train tiếp 200.000 -> 500.000 stories (m0_500k_best.pt) ~3 tiếng
+# Chặng 3 (Ablation): Resume từ m0_500k, train tiếp 500.000 -> 1.000.000 stories ~5 tiếng
+pretrain_curriculum:
+  stage_1:
+    data_start_idx: 0
+    data_end_idx: 200000
+    expected_hours: 2.5
+  stage_2:
+    data_start_idx: 200000
+    data_end_idx: 500000
+    expected_hours: 3.0
+  stage_3:
+    data_start_idx: 500000
+    data_end_idx: 1000000
+    expected_hours: 5.0
 
 inference:
   max_new_tokens: 256
@@ -57,13 +79,15 @@ inference:
 
 logging:
   backend: tensorboard
+  log_dir: "logs/pretrain"
   export_formats: [csv, jsonl]
+  flush_steps: 50
   save_config: true
   save_seeds: true
 
 checkpointing:
   storage: kaggle_dataset
-  checkpoint_dir: "/kaggle/working/checkpoints"
+  checkpoint_dir: "checkpoints/pretrain"
   periodic_steps: 500
   save_best: true
   save_latest: true
