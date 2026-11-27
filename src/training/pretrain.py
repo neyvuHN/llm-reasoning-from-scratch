@@ -465,6 +465,11 @@ def train_pretrain(
         if stage_step >= stage_total_steps:
             break
 
+    # If no periodic evaluation was triggered during a short run, evaluate now
+    if best_val_loss == float("inf"):
+        val_loss = evaluate_val_loss(model, val_loader, device=device, use_fp16=use_fp16)
+        best_val_loss = val_loss
+
     # Save final stage checkpoint (to chain into subsequent slice)
     final_filename = f"final_m0_{slice_end//1000}k.pt"
     ckpt_mgr.save_checkpoint(
@@ -474,7 +479,7 @@ def train_pretrain(
         scheduler=scheduler,
         step=global_step,
         epoch=epoch,
-        val_loss=val_loss if 'val_loss' in locals() else 0.0,
+        val_loss=best_val_loss,
         config=config,
         scaler=scaler,
         data_cursor=slice_end,
@@ -492,7 +497,7 @@ def train_pretrain(
         filename=final_weights_filename,
         model=model,
         config=config,
-        extra_meta={"step": global_step, "val_loss": val_loss if 'val_loss' in locals() else 0.0, "status": "completed"},
+        extra_meta={"step": global_step, "val_loss": best_val_loss, "status": "completed"},
     )
     print(f"💾 Saved FINAL stage checkpoint: {final_filename} & weights-only: {final_weights_filename}")
 
