@@ -122,13 +122,15 @@ def prepare_datasets(
         print("1.1 Loading TinyStories from Hugging Face...")
         ts_train = load_dataset("roneneldan/TinyStories", split="train")
         ts_val = load_dataset("roneneldan/TinyStories", split="validation")
-        dataset_revisions["TinyStories"] = getattr(ts_train, "info", None).version if hasattr(ts_train, "info") else "default"
+        ts_ver = getattr(ts_train, "info", None).version if hasattr(ts_train, "info") else "default"
+        dataset_revisions["TinyStories"] = str(ts_ver) if ts_ver is not None else "default"
         print(f"    TinyStories official train: {len(ts_train):,}, validation: {len(ts_val):,}")
 
         print("1.2 Loading GSM8K (config: 'main') from Hugging Face...")
         gsm8k_raw_train = load_dataset("openai/gsm8k", "main", split="train")
         gsm8k_raw_test = load_dataset("openai/gsm8k", "main", split="test")
-        dataset_revisions["GSM8K"] = getattr(gsm8k_raw_train, "info", None).version if hasattr(gsm8k_raw_train, "info") else "main"
+        gsm_ver = getattr(gsm8k_raw_train, "info", None).version if hasattr(gsm8k_raw_train, "info") else "main"
+        dataset_revisions["GSM8K"] = str(gsm_ver) if gsm_ver is not None else "main"
         print(f"    GSM8K official train: {len(gsm8k_raw_train):,}, test: {len(gsm8k_raw_test):,}")
 
     except Exception as e:
