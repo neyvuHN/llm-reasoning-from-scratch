@@ -51,6 +51,20 @@ except ImportError:
     _HAS_TENSORBOARD = False
 
 
+def get_autocast(device_type: str, enabled: bool):
+    """Modern PyTorch AMP autocast with backward compatibility."""
+    if hasattr(torch, "amp") and hasattr(torch.amp, "autocast"):
+        return torch.amp.autocast(device_type, enabled=enabled)
+    return torch.cuda.amp.autocast(enabled=enabled)
+
+
+def get_grad_scaler(device_type: str, enabled: bool):
+    """Modern PyTorch AMP GradScaler with backward compatibility."""
+    if hasattr(torch, "amp") and hasattr(torch.amp, "GradScaler"):
+        return torch.amp.GradScaler(device_type, enabled=enabled)
+    return torch.cuda.amp.GradScaler(enabled=enabled)
+
+
 def get_cosine_schedule_with_warmup(
     optimizer: torch.optim.Optimizer,
     num_warmup_steps: int,
@@ -100,7 +114,8 @@ def evaluate_val_loss(
             if valid_tokens == 0:
                 continue
 
-            with torch.cuda.amp.autocast(enabled=use_fp16):
+            device_type = "cuda" if device.type == "cuda" else "cpu"
+            with get_autocast(device_type, enabled=use_fp16):
                 _, loss, _ = model(input_ids, labels=labels)
 
             total_loss_sum += loss.item() * valid_tokens
@@ -261,7 +276,7 @@ def train_pretrain(
     )
 
     use_fp16 = (config["training"].get("precision", "fp16") == "fp16") and torch.cuda.is_available()
-    scaler = torch.cuda.amp.GradScaler(enabled=use_fp16)
+    scaler = get_grad_scaler("cuda" if torch.cuda.is_available() else "cpu", enabled=use_fp16)
 
     ckpt_mgr = CheckpointManager(ckpt_dir)
     global_step = 0
@@ -328,7 +343,7 @@ def train_pretrain(
             group_start = (batch_idx // grad_accum_steps) * grad_accum_steps
             group_size = min(grad_accum_steps, len(train_loader) - group_start)
 
-            with torch.cuda.amp.autocast(enabled=use_fp16):
+            with get_autocast("cuda" if torch.cuda.is_available() else "cpu", enabled=use_fp16):
                 _, raw_loss, _ = model(input_ids, labels=labels)
                 loss = raw_loss / group_size
 
