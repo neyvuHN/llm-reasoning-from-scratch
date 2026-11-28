@@ -137,6 +137,9 @@ class ByteLevelBPETokenizer:
 
         self.inverse_vocab = {idx: token for token, idx in self.vocab.items()}
 
+    def __len__(self) -> int:
+        return len(self.vocab)
+
     @property
     def bos_token_id(self) -> int:
         return self.special_tokens.get("<bos>", 0)

@@ -134,6 +134,7 @@ def train_pretrain(
     config_path: str,
     resume_checkpoint: Optional[str] = None,
     from_stage_checkpoint: Optional[str] = None,
+    stage_name: Optional[str] = None,
     data_bin: Optional[str] = None,
     val_bin: Optional[str] = None,
     data_start_idx: int = 0,
@@ -148,11 +149,12 @@ def train_pretrain(
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"=== Starting Pre-training Engine on {device} ===")
-    print(f"Strategy: Data Slice [{data_start_idx:,} -> {data_end_idx:,}] stories")
+    stage_label = stage_name if stage_name else f"{data_start_idx // 1000}k->{data_end_idx // 1000}k"
+    print(f"Stage: {stage_label} | Data Slice [{data_start_idx:,} -> {data_end_idx:,}]")
 
     # 1. Output directories
     ckpt_dir = config["checkpointing"].get("checkpoint_dir", "checkpoints/pretrain")
-    log_dir = "logs/pretrain"
+    log_dir = f"logs/pretrain_{stage_name}" if stage_name else "logs/pretrain"
     os.makedirs(ckpt_dir, exist_ok=True)
     os.makedirs(log_dir, exist_ok=True)
 
@@ -444,7 +446,8 @@ def train_pretrain(
                     # Save best checkpoint (evaluated by validation loss)
                     if val_loss < best_val_loss:
                         best_val_loss = val_loss
-                        best_filename = f"best_m0_{slice_end//1000}k.pt"
+                        stage_tag = stage_name if stage_name else f"{slice_end//1000}k"
+                        best_filename = f"best_m0_{stage_tag}.pt"
                         ckpt_mgr.save_checkpoint(
                             filename=best_filename,
                             model=model,
@@ -462,15 +465,15 @@ def train_pretrain(
                             stage_start_idx=data_start_idx,
                             stage_end_idx=slice_end,
                             next_batch_idx=batch_idx + 1,
-                            extra_meta={"slice": f"{data_start_idx}-{slice_end}"},
+                            extra_meta={"slice": f"{data_start_idx}-{slice_end}", "stage": stage_tag},
                         )
                         # Also save lightweight weights-only checkpoint for inference & downstream SFT
-                        best_weights_filename = f"best_m0_{slice_end//1000}k_weights.pt"
+                        best_weights_filename = f"best_m0_{stage_tag}_weights.pt"
                         ckpt_mgr.save_weights_only(
                             filename=best_weights_filename,
                             model=model,
                             config=config,
-                            extra_meta={"step": global_step, "val_loss": val_loss, "slice": f"{data_start_idx}-{slice_end}"},
+                            extra_meta={"step": global_step, "val_loss": val_loss, "slice": f"{data_start_idx}-{slice_end}", "stage": stage_tag},
                         )
                         print(f"⭐ New BEST checkpoint saved: {best_filename} & {best_weights_filename} (val_loss: {val_loss:.4f})")
 
@@ -486,7 +489,8 @@ def train_pretrain(
         best_val_loss = val_loss
 
     # Save final stage checkpoint (to chain into subsequent slice)
-    final_filename = f"final_m0_{slice_end//1000}k.pt"
+    stage_tag = stage_name if stage_name else f"{slice_end//1000}k"
+    final_filename = f"final_m0_{stage_tag}.pt"
     ckpt_mgr.save_checkpoint(
         filename=final_filename,
         model=model,
@@ -504,15 +508,15 @@ def train_pretrain(
         stage_start_idx=data_start_idx,
         stage_end_idx=slice_end,
         next_batch_idx=len(train_loader),
-        extra_meta={"slice": f"{data_start_idx}-{slice_end}", "status": "completed"},
+        extra_meta={"slice": f"{data_start_idx}-{slice_end}", "status": "completed", "stage": stage_tag},
     )
     # Also save lightweight weights-only checkpoint
-    final_weights_filename = f"final_m0_{slice_end//1000}k_weights.pt"
+    final_weights_filename = f"final_m0_{stage_tag}_weights.pt"
     ckpt_mgr.save_weights_only(
         filename=final_weights_filename,
         model=model,
         config=config,
-        extra_meta={"step": global_step, "val_loss": best_val_loss, "status": "completed"},
+        extra_meta={"step": global_step, "val_loss": best_val_loss, "status": "completed", "stage": stage_tag},
     )
     print(f"💾 Saved FINAL stage checkpoint: {final_filename} & weights-only: {final_weights_filename}")
 
@@ -520,7 +524,7 @@ def train_pretrain(
     if tb_writer:
         tb_writer.close()
 
-    print(f"\n=== Pre-training Slice [{data_start_idx:,} -> {slice_end:,}] Completed Successfully! ===")
+    print(f"\n=== Pre-training Stage [{stage_label}] Completed Successfully! ===")
     print(f"Best Validation Loss: {best_val_loss:.4f} | Total Steps: {stage_step} (Global: {global_step})")
     return best_val_loss
 
@@ -528,6 +532,7 @@ def train_pretrain(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Pretrain M0 with Data Slice Curriculum.")
     parser.add_argument("--config", type=str, default="configs/model.yaml")
+    parser.add_argument("--stage_name", type=str, default=None, help="Stage tag name (e.g. 'math', '500k')")
     parser.add_argument("--resume", type=str, default=None, help="Resume an interrupted run mid-stage")
     parser.add_argument(
         "--from_stage_checkpoint",
@@ -545,6 +550,7 @@ if __name__ == "__main__":
 
     train_pretrain(
         config_path=args.config,
+        stage_name=args.stage_name,
         resume_checkpoint=args.resume,
         from_stage_checkpoint=args.from_stage_checkpoint,
         data_bin=args.data_bin,
