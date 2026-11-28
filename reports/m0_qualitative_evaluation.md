@@ -34,9 +34,10 @@
 - **Văn bản sinh ra:**
   > `"some yummy food. She asked her mom for some food, but her mom said no.`  
   > `Karen was sad, but she still wanted to eat the food. She decided to ask her mom for some food. Her mom said, \"I"`
-- **Nhận xét chuyên môn:**
-  - Mô hình liên kết được mong muốn (`wanted to eat`) với tân ngữ logic (`some yummy food`).
-  - Xây dựng xung đột tự sự cơ bản (`asked her mom` $\rightarrow$ `mom said no` $\rightarrow$ `was sad`).
+- **Nhận xét chuyên môn & Sai số phát hiện:**
+  - **Điểm đạt:** Mô hình liên kết được mong muốn (`wanted to eat`) với tân ngữ logic (`some yummy food`) và xây dựng xung đột tự sự cơ bản (`asked her mom` $\rightarrow$ `mom said no` $\rightarrow$ `was sad`).
+  - **Lỗi ảo giác thực thể (Entity Hallucination):** Nhân vật ban đầu là chú khỉ **Kiki**, nhưng chỉ sau một câu mô hình đột ngột đổi tên thành **Karen**. Đây là minh chứng cho thấy trong mô hình nhỏ ($13.8$M tham số), khả năng **ràng buộc thực thể (Entity Binding)** qua các bước tự hồi quy dài bị suy giảm (attention decay), khiến mô hình bị trôi sang một cái tên phổ biến trong dữ liệu huấn luyện.
+  - **Vòng lặp luẩn quẩn (Repetition Loop):** Mô hình bị rơi vào bẫy lặp ý quen thuộc của Greedy Search (*"asked her mom for some food"* lặp lại 2 lần liên tiếp).
 
 ---
 
@@ -45,9 +46,10 @@
 - **Văn bản sinh ra:**
   > `"wanted to play with it. The cat said, \"No, you can't play with me. I am too small and weak. I will fall and hurt myself.\"`  
   > `The small cat was sad and said, \"But I am not a"`
-- **Nhận xét chuyên môn:**
-  - Mô hình duy trì tính liên kết chủ ngữ (`small cat` vs `big dog`).
-  - Cấu trúc mệnh đề phủ định và nguyên nhân - kết quả rất phức tạp: `"I am too small and weak. I will fall and hurt myself."` cho thấy sự hiểu biết sâu sắc về vai nghĩa vị trí (semantic roles).
+- **Nhận xét chuyên môn & Sai số phát hiện:**
+  - **Điểm đạt:** Cú pháp câu phức phủ định và lập luận nhân - quả rất hoàn chỉnh về mặt từ ngữ: `"I am too small and weak. I will fall and hurt myself."`.
+  - **Lỗi đảo lộn vai người nói (Speaker Inversion / Role Confusion):** Logic tự sự bị mâu thuẫn: Câu đầu con mèo muốn chơi với con chó, nhưng câu thoại từ chối lại do chính con mèo nói (*"The cat said: No, you can't play with me..."*), và sau đó chính con mèo lại tự buồn vì lời từ chối của bản thân.
+  - **Nguyên nhân khoa học:** Mô hình nền tảng M0 mới chỉ học quy luật thống kê bề mặt của các đoạn hội thoại, chưa có năng lực theo dõi trạng thái đối thoại (Dialogue State Tracking) giữa hai thực thể riêng biệt.
 
 ---
 
@@ -65,6 +67,23 @@
 
 ---
 
-## 3. Kết Luận & Đánh Giá Tiêu Chí Gate
+## 3. Phân Tích Sai Số & Động Lực Nghiên Cứu Cho Giai Đoạn 4 (Error Analysis & Research Motivation)
+
+Bằng chứng thực nghiệm từ 4 mẫu suy luận trên chỉ ra rõ ràng hai mặt của mô hình nền tảng M0:
+1. **Thành tựu cốt lõi:** Đạt độ trôi chảy ngôn ngữ cao, nắm vững cú pháp tiếng Anh và có khả năng tổng quát hóa trên thực thể mới lạ chưa từng xuất hiện trong tập huấn luyện.
+2. **Hạn chế cố hữu của Pre-training thuần túy:** Mô hình vẫn mắc phải các lỗi suy luận logic cơ bản gồm:
+   - *Ảo giác thực thể (Entity Hallucination - Kiki $\rightarrow$ Karen)*.
+   - *Đảo lộn vai đối thoại (Speaker Inversion)*.
+   - *Rơi vào bẫy lặp ý khi giải mã tham lam (Repetition Loops under Greedy Decoding)*.
+
+> [!IMPORTANT] **Động Lực Khoa Học Cốt Lõi (Research Motivation for Stage 4 & Stage 6):**  
+> Việc mô hình nền M0 bộc lộ các khiếm khuyết về tính logic ở giai đoạn Pre-training chính là bằng chứng xác thực khẳng định: **Pre-training chỉ mang lại năng lực ngôn ngữ, chứ không tự động sinh ra năng lực suy luận (Reasoning)**.  
+> Đây là cơ sở khoa học then chốt biện minh cho sự cần thiết của:
+> - **Giai đoạn 4 (CoT SFT):** Ép buộc mô hình suy nghĩ tường minh qua từng bước trung gian trong khối thẻ `<think>...</think>` trước khi đưa ra kết luận.
+> - **Giai đoạn 6 & 7 (Majority Voting & Best-of-N):** Sử dụng cơ chế Test-Time Compute để lọc bỏ các đường suy luận bị ảo giác/lặp từ, lựa chọn ra lời giải có độ tin cậy cao nhất.
+
+---
+
+## 4. Kết Luận & Đánh Giá Tiêu Chí Gate
 - **Độ trễ suy luận:** ~83 tokens/giây trên GPU NVIDIA Tesla T4 với Greedy Decoding.
-- **Tiêu chuẩn nghiệm thu:** Giai đoạn 3 (Pre-training M0) đạt chuẩn tối đa. Checkpoint `best_m0_500k.pt` sẵn sàng chuyển sang làm trọng số khởi tạo (Warm-start) cho **Giai đoạn 4: Supervised Fine-Tuning (SFT) Reasoning trên GSM8K**.
+- **Tiêu chuẩn nghiệm thu:** Giai đoạn 3 (Pre-training M0) đạt chuẩn tối đa cả về định lượng (Val Loss 1.7602, Perplexity 5.81) lẫn phân tích định tính (Error Analysis). Checkpoint `best_m0_500k.pt` được chọn làm trọng số nền tảng chính thức để bước sang **Giai đoạn 4: Supervised Fine-Tuning (SFT) Reasoning trên GSM8K**.

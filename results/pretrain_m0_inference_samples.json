@@ -17,13 +17,13 @@
       "id": "sample_02_novel_kiki",
       "prompt": "One day, a clever little monkey named Kiki wanted to eat",
       "continuation": "some yummy food. She asked her mom for some food, but her mom said no.\n\nKaren was sad, but she still wanted to eat the food. She decided to ask her mom for some food. Her mom said, \"I",
-      "analysis": "Novel character entity ('Kiki'). Model creates coherent desire ('wanted to eat some yummy food') -> action ('asked her mom') -> rejection narrative arc."
+      "analysis": "Exhibits entity hallucination (drifts from 'Kiki' to 'Karen') due to weak entity binding in small 13.8M model, alongside a repetitive loop under greedy decoding ('asked her mom for some food')."
     },
     {
       "id": "sample_03_cat_dog_dialogue",
       "prompt": "The small cat saw a big dog in the garden and",
       "continuation": "wanted to play with it. The cat said, \"No, you can't play with me. I am too small and weak. I will fall and hurt myself.\"\n\nThe small cat was sad and said, \"But I am not a",
-      "analysis": "Inter-species character interaction. Syntactically intact negative dialogue constraints ('you can't play with me', 'too small and weak')."
+      "analysis": "Exhibits speaker role inversion (the cat desires to play, but the dialogue attributing refusal is assigned to the cat itself, who then mourns its own refusal). Highlights absence of dialogue state tracking in raw pre-trained model."
     },
     {
       "id": "sample_04_generalization_nam",
