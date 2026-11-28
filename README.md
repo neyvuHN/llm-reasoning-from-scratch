@@ -52,6 +52,10 @@ Sau khi tải thư mục logs từ Kaggle/Cloud về máy (ví dụ: `logs/pretr
    python -m tensorboard.main --logdir logs/pretrain_M0_200k --port 6006
    ```
 
+   ```powershell
+   python -m tensorboard.main --logdir "llm-reasoning-from-scratch/logs" --port 6006
+   ```
+
 3. Mở trình duyệt và truy cập:
    👉 **[http://localhost:6006](http://localhost:6006)** để xem đồ thị trực quan:
    - `Train/Loss`: Đường cong giảm loss hội tụ qua từng step.
