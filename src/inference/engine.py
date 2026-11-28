@@ -4,8 +4,10 @@ Supports:
 - Prefill phase (full prompt) and Decode phase (token-by-token)
 - KV Cache ON and OFF
 - Greedy decoding and Temperature sampling with Top-k and Top-p (Nucleus)
-- EOS and custom stop token stopping
-- Detailed latency, throughput (tokens/s), TTFT, TPOT, and VRAM profiling
+- EOS, tokenizer EOS auto-detection, and custom stop token stopping
+- Robust validation of batch sizes, tensor shapes, and generation parameters
+- Optimized decode loop avoiding redundant tensor allocations when Cache ON
+- Granular profiling: TTFT, TPOT, Decode Throughput, E2E Throughput, and VRAM
 """
 
 from dataclasses import dataclass, field
@@ -33,8 +35,16 @@ class GenerationConfig:
     seed: Optional[int] = None
 
     def __post_init__(self):
-        if self.temperature <= 0.0:
+        if self.max_new_tokens < 0:
+            raise ValueError(f"max_new_tokens must be >= 0, got {self.max_new_tokens}")
+        if self.temperature < 0.0:
+            raise ValueError(f"temperature must be >= 0.0, got {self.temperature}")
+        if self.temperature == 0.0:
             self.do_sample = False
+        if self.top_p is not None and not (0.0 < self.top_p <= 1.0):
+            raise ValueError(f"top_p must be in (0.0, 1.0], got {self.top_p}")
+        if self.top_k is not None and self.top_k < 1:
+            raise ValueError(f"top_k must be >= 1, got {self.top_k}")
         if self.stop_token_ids is None:
             self.stop_token_ids = []
         if self.eos_token_id is not None and self.eos_token_id not in self.stop_token_ids:
@@ -55,13 +65,15 @@ class GenerationResult:
     decode_latency_s: float = 0.0
     total_latency_s: float = 0.0
     tpot_s: float = 0.0
-    throughput_tokens_per_s: float = 0.0
+    throughput_tokens_per_s: float = 0.0  # End-to-end throughput
+    e2e_throughput_tokens_per_s: float = 0.0
+    decode_throughput_tokens_per_s: float = 0.0
     peak_vram_mb: float = 0.0
     used_cache: bool = True
     stop_reason: str = "max_new_tokens"
 
     def to_dict(self) -> Dict[str, Any]:
-        """Convert metrics to dictionary for logging and CSV export."""
+        """Convert metrics to dictionary for logging, benchmarking, and CSV export."""
         return {
             "prompt_length": self.prompt_length,
             "num_generated_tokens": self.num_generated_tokens,
@@ -71,6 +83,8 @@ class GenerationResult:
             "total_latency_ms": round(self.total_latency_s * 1000.0, 3),
             "tpot_ms": round(self.tpot_s * 1000.0, 3),
             "throughput_tokens_per_s": round(self.throughput_tokens_per_s, 2),
+            "e2e_throughput_tokens_per_s": round(self.e2e_throughput_tokens_per_s, 2),
+            "decode_throughput_tokens_per_s": round(self.decode_throughput_tokens_per_s, 2),
             "peak_vram_mb": round(self.peak_vram_mb, 2),
             "used_cache": self.used_cache,
             "stop_reason": self.stop_reason,
@@ -106,21 +120,29 @@ class InferenceEngine:
         top_k: Optional[int] = None,
         do_sample: bool = True,
         generator: Optional[torch.Generator] = None,
+        pad_token_id: Optional[int] = None,
     ) -> torch.Tensor:
         """
         Samples next token ID from logits tensor [B, vocab_size].
         Supports Greedy (argmax) and Temperature + Top-k + Top-p (Nucleus) sampling.
+        Optionally masks pad_token_id to prevent producing padding tokens during generation.
         """
+        scaled_logits = logits.clone()
+
+        # Suppress pad_token_id if specified
+        if pad_token_id is not None and 0 <= pad_token_id < scaled_logits.size(-1):
+            scaled_logits[:, pad_token_id] = float("-inf")
+
         if not do_sample or temperature <= 0.0:
-            return torch.argmax(logits, dim=-1, keepdim=True)
+            return torch.argmax(scaled_logits, dim=-1, keepdim=True)
 
         # Scale logits by temperature
-        scaled_logits = logits / max(temperature, 1e-6)
+        scaled_logits = scaled_logits / max(temperature, 1e-6)
 
         # 1. Top-k filtering
         if top_k is not None and top_k > 0:
-            top_k = min(top_k, scaled_logits.size(-1))
-            val, _ = torch.topk(scaled_logits, top_k, dim=-1)
+            top_k_val = min(top_k, scaled_logits.size(-1))
+            val, _ = torch.topk(scaled_logits, top_k_val, dim=-1)
             min_val = val[:, -1].unsqueeze(-1)
             scaled_logits = torch.where(scaled_logits < min_val, torch.full_like(scaled_logits, float("-inf")), scaled_logits)
 
@@ -154,17 +176,24 @@ class InferenceEngine:
     ) -> GenerationResult:
         """
         Generates sequence autoregressively from a given prompt.
+        Validates batch size, bounds, and generation parameters.
         """
         if config is None:
             config = GenerationConfig(**kwargs)
 
-        # Handle RNG generator for reproducible sampling
-        generator = None
-        if config.seed is not None:
-            generator = torch.Generator(device=self.device)
-            generator.manual_seed(config.seed)
+        # Automatically adopt EOS and PAD token IDs from tokenizer if not explicitly configured
+        if self.tokenizer is not None:
+            if config.eos_token_id is None and hasattr(self.tokenizer, "eos_token_id"):
+                tok_eos = self.tokenizer.eos_token_id
+                if tok_eos is not None:
+                    config.eos_token_id = tok_eos
+                    if tok_eos not in config.stop_token_ids:
+                        config.stop_token_ids.append(tok_eos)
 
-        # Resolve prompt to 2D Tensor [1, T]
+            if config.pad_token_id is None and hasattr(self.tokenizer, "pad_token_id"):
+                config.pad_token_id = self.tokenizer.pad_token_id
+
+        # Resolve prompt to 2D Tensor [1, T] with rigorous input validation
         if isinstance(prompt, str):
             if self.tokenizer is None:
                 raise ValueError("Tokenizer must be provided when prompt is a string!")
@@ -174,22 +203,72 @@ class InferenceEngine:
             prompt_token_ids = list(prompt)
             input_ids = torch.tensor([prompt_token_ids], dtype=torch.long, device=self.device)
         elif isinstance(prompt, torch.Tensor):
-            if prompt.dim() == 1:
+            if prompt.ndim == 1:
                 prompt_token_ids = prompt.tolist()
                 input_ids = prompt.unsqueeze(0).to(self.device)
-            else:
+            elif prompt.ndim == 2:
+                if prompt.shape[0] != 1:
+                    raise ValueError(
+                        f"InferenceEngine currently supports single-sequence inference (batch_size=1). "
+                        f"Got input tensor with shape {prompt.shape}"
+                    )
                 prompt_token_ids = prompt[0].tolist()
                 input_ids = prompt.to(self.device)
+            else:
+                raise ValueError(f"Prompt tensor must be 1D or 2D [1, T]. Got {prompt.ndim}D tensor.")
         else:
             raise TypeError(f"Unsupported prompt type: {type(prompt)}")
 
+        # Validate prompt length
         prompt_len = input_ids.shape[1]
         if prompt_len == 0:
             raise ValueError("Prompt must contain at least one token.")
         if prompt_len >= self.model.max_seq_len:
             raise ValueError(
-                f"Prompt length ({prompt_len}) exceeds model max_seq_len ({self.model.max_seq_len})"
+                f"Prompt length ({prompt_len}) exceeds model max_seq_len ({self.model.max_seq_len}). "
+                f"At least 1 position must be available to generate a new token."
             )
+
+        # Validate token IDs are within valid vocabulary bounds [0, vocab_size - 1]
+        for tid in prompt_token_ids:
+            if not (0 <= tid < self.model.vocab_size):
+                raise ValueError(
+                    f"Token ID {tid} is out of vocabulary bounds [0, {self.model.vocab_size - 1}]"
+                )
+
+        # Handle edge case: max_new_tokens == 0 returns immediately without generating tokens
+        if config.max_new_tokens == 0:
+            full_text = None
+            if self.tokenizer is not None:
+                try:
+                    full_text = self.tokenizer.decode(prompt_token_ids)
+                except Exception:
+                    pass
+            return GenerationResult(
+                token_ids=prompt_token_ids,
+                generated_ids=[],
+                text=full_text,
+                generated_text="",
+                prompt_length=prompt_len,
+                num_generated_tokens=0,
+                ttft_s=0.0,
+                prefill_latency_s=0.0,
+                decode_latency_s=0.0,
+                total_latency_s=0.0,
+                tpot_s=0.0,
+                throughput_tokens_per_s=0.0,
+                e2e_throughput_tokens_per_s=0.0,
+                decode_throughput_tokens_per_s=0.0,
+                peak_vram_mb=0.0,
+                used_cache=config.use_cache,
+                stop_reason="max_new_tokens",
+            )
+
+        # Handle RNG generator for reproducible sampling
+        generator = None
+        if config.seed is not None:
+            generator = torch.Generator(device=self.device)
+            generator.manual_seed(config.seed)
 
         # Set up memory tracking
         is_cuda = self.device.type == "cuda"
@@ -239,14 +318,20 @@ class InferenceEngine:
             top_k=config.top_k,
             do_sample=config.do_sample,
             generator=generator,
+            pad_token_id=config.pad_token_id,
         )
 
-        ttft_s = time.perf_counter() - start_total_time
+        # Ensure first token is synchronized and read to CPU before measuring TTFT
+        if is_cuda:
+            torch.cuda.synchronize(self.device)
         curr_token_id = first_token.item()
+        ttft_s = time.perf_counter() - start_total_time
         generated_tokens.append(curr_token_id)
 
-        # Sequence tensor to maintain full output sequence
-        full_sequence = torch.cat([input_ids, first_token], dim=-1)
+        # Only maintain full_sequence tensor if Cache is OFF (to avoid redundant allocations)
+        full_sequence = None
+        if not config.use_cache:
+            full_sequence = torch.cat([input_ids, first_token], dim=-1)
 
         # Check immediate stop condition on first token
         if config.stop_token_ids and curr_token_id in config.stop_token_ids:
@@ -290,12 +375,16 @@ class InferenceEngine:
                         top_k=config.top_k,
                         do_sample=config.do_sample,
                         generator=generator,
+                        pad_token_id=config.pad_token_id,
                     )
 
                     token_id = next_token.item()
                     generated_tokens.append(token_id)
                     curr_token_tensor = next_token
-                    full_sequence = torch.cat([full_sequence, next_token], dim=-1)
+
+                    # Only update tensor concatenation when Cache OFF
+                    if not config.use_cache:
+                        full_sequence = torch.cat([full_sequence, next_token], dim=-1)
 
                     if config.stop_token_ids and token_id in config.stop_token_ids:
                         stop_reason = "stop_token"
@@ -305,21 +394,29 @@ class InferenceEngine:
             torch.cuda.synchronize(self.device)
         end_decode = time.perf_counter()
         total_latency = end_decode - start_total_time
-        decode_latency = end_decode - start_decode
+        decode_latency = end_decode - start_decode if len(generated_tokens) > 1 else 0.0
 
-        # Calculate performance metrics
+        # Calculate performance metrics cleanly separated
         num_gen = len(generated_tokens)
-        tpot_s = (decode_latency / max(num_gen - 1, 1)) if num_gen > 1 else prefill_latency
-        throughput = num_gen / total_latency if total_latency > 0.0 else 0.0
+        if num_gen > 1:
+            tpot_s = decode_latency / (num_gen - 1)
+            decode_throughput = (num_gen - 1) / decode_latency if decode_latency > 0.0 else 0.0
+        else:
+            tpot_s = 0.0
+            decode_throughput = 0.0
+
+        e2e_throughput = num_gen / total_latency if total_latency > 0.0 else 0.0
 
         peak_vram_mb = 0.0
         if is_cuda:
             peak_vram_mb = torch.cuda.max_memory_allocated(self.device) / (1024.0 * 1024.0)
 
+        # Assemble full token sequence
+        all_token_ids = prompt_token_ids + generated_tokens
+
         # Decode texts if tokenizer is available
         full_text = None
         gen_text = None
-        all_token_ids = full_sequence[0].tolist()
         if self.tokenizer is not None:
             try:
                 full_text = self.tokenizer.decode(all_token_ids)
@@ -339,8 +436,83 @@ class InferenceEngine:
             decode_latency_s=decode_latency,
             total_latency_s=total_latency,
             tpot_s=tpot_s,
-            throughput_tokens_per_s=throughput,
+            throughput_tokens_per_s=e2e_throughput,
+            e2e_throughput_tokens_per_s=e2e_throughput,
+            decode_throughput_tokens_per_s=decode_throughput,
             peak_vram_mb=peak_vram_mb,
             used_cache=config.use_cache,
             stop_reason=stop_reason,
         )
+
+
+@torch.no_grad()
+def verify_cache_equivalence(
+    model: TransformerLM,
+    input_ids: torch.Tensor,
+    steps: int = 16,
+) -> Tuple[float, List[float], bool]:
+    """
+    Rigorously verifies step-by-step numerical equivalence between KV Cache ON and KV Cache OFF.
+    Evaluates:
+    1. Prefill phase logits (step 0).
+    2. Every individual Decode phase step (steps 1..steps-1).
+    3. Greedy token match across all steps.
+
+    Returns:
+        max_diff (float): The overall maximum absolute difference between logits across all steps and vocabulary.
+        step_diffs (List[float]): The max absolute difference at each step.
+        tokens_match (bool): Whether 100% of generated greedy tokens match between ON and OFF.
+    """
+    model.eval()
+    if input_ids.ndim == 1:
+        input_ids = input_ids.unsqueeze(0)
+
+    prompt_len = input_ids.shape[1]
+    if prompt_len + steps > model.max_seq_len:
+        raise ValueError(
+            f"prompt_len ({prompt_len}) + steps ({steps}) exceeds model max_seq_len ({model.max_seq_len})"
+        )
+
+    max_diff = 0.0
+    step_diffs: List[float] = []
+    tokens_on: List[int] = []
+    tokens_off: List[int] = []
+
+    full_seq = input_ids.clone()
+    curr_input = input_ids
+    kv_caches = None
+
+    for step in range(steps):
+        if step == 0:
+            # Prefill phase
+            logits_on, _, kv_caches = model(curr_input, start_pos=0, use_cache=True)
+            logits_off, _, _ = model(full_seq, start_pos=0, kv_caches=None, use_cache=False)
+        else:
+            # Decode phase: feed single new token with start_pos offset for Cache ON
+            start_pos = full_seq.shape[1] - 1
+            logits_on, _, kv_caches = model(
+                curr_input, start_pos=start_pos, kv_caches=kv_caches, use_cache=True
+            )
+            logits_off, _, _ = model(full_seq, start_pos=0, kv_caches=None, use_cache=False)
+
+        last_on = logits_on[:, -1, :].float()
+        last_off = logits_off[:, -1, :].float()
+
+        diff = (last_on - last_off).abs().max().item()
+        step_diffs.append(diff)
+        if diff > max_diff:
+            max_diff = diff
+
+        # Sample greedy token
+        tok_on = torch.argmax(last_on, dim=-1, keepdim=True)
+        tok_off = torch.argmax(last_off, dim=-1, keepdim=True)
+
+        tokens_on.append(tok_on.item())
+        tokens_off.append(tok_off.item())
+
+        # Advance state
+        curr_input = tok_on
+        full_seq = torch.cat([full_seq, tok_on], dim=1)
+
+    tokens_match = (tokens_on == tokens_off)
+    return max_diff, step_diffs, tokens_match

@@ -2,33 +2,37 @@
 
 > **Đề tài:** Xây dựng, Tối ưu và Căn chỉnh Mô hình Ngôn ngữ Lớn từ số 0 (Hướng C — Reasoning & Test-Time Compute)
 > **Môi trường thực thi:** cpu | OS: Windows-11-10.0.26300-SP0 | PyTorch: 2.15.0+cpu
+> **Checkpoint sử dụng:** `None (Random Init / Architecture Profiling)` (Chế độ: Kiểm thử kiến trúc / DEBUG)
 
 ---
 
 ## 1. Phương Pháp Luận Thực Nghiệm (Benchmark Protocol)
 
-- **Kiến trúc mô hình:** Llama-style Decoder-Only Transformer (~13.8M tham số, `d_model=384`, `n_layers=6`, `n_heads=6`, `head_dim=64`, `max_seq_len=2304`).
-- **Độ dài ngữ cảnh kiểm thử (Context Lengths):** `{128, 512, 1024, 2048}` tokens.
-- **Độ dài chuỗi sinh mới (Output Length):** 64–256 tokens.
-- **Kỹ thuật kiểm soát:** Warm-up GPU trước khi đo, `torch.cuda.synchronize()` ở mọi mốc thời gian, lặp lại nhiều lần tính Mean ± Std, reset peak memory counter giữa mỗi lượt chạy.
+- **Kiến trúc mô hình:** Llama-style Decoder-Only Transformer (13,767,552 tham số, Non-embedding: 10,621,824, `d_model=384`, `n_layers=6`, `n_heads=6`, `head_dim=64`, `max_seq_len=2304`).
+- **Độ dài ngữ cảnh kiểm thử (Context Lengths):** `{64, 128}` tokens.
+- **Độ dài chuỗi sinh mới (Output Length):** 16 tokens.
+- **Kỹ thuật kiểm soát:** Warm-up trước khi đo, `torch.cuda.synchronize()` ở mọi mốc thời gian, luân phiên lượt chạy ON/OFF giữa 2 lượt repeat để giảm thiểu tối đa độ trôi nhiệt độ/xung nhịp, reset peak memory stats giữa mỗi lượt chạy.
 
 ## 2. Bảng Số Liệu Định Lượng So Sánh (Quantitative Results)
 
-| Context | Cache Mode | Throughput (tok/s) ↑ | TPOT / Latency (ms) ↓ | TTFT (ms) ↓ | Peak VRAM (MB) |
-|:---:|:---:|:---:|:---:|:---:|:---:|
-| 128 | **ON** | 97.0 ± 5.4 | 9.12 ± 0.12 | 28.67 ± 7.45 | 0.0 MB |
-| 128 | **OFF** | 27.0 ± 0.2 | 37.06 ± 0.29 | 36.35 ± 0.18 | 0.0 MB |
-| 256 | **ON** | 72.3 ± 0.3 | 10.47 ± 0.07 | 64.12 ± 0.31 | 0.0 MB |
-| 256 | **OFF** | 15.1 ± 0.1 | 66.42 ± 0.31 | 64.79 ± 0.49 | 0.0 MB |
+| Context | Cache Mode | Throughput (tok/s) ↑ | Decode Throughput (tok/s) ↑ | TPOT / Latency (ms) ↓ | TTFT (ms) ↓ | Peak VRAM (MB) |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| 64 | **ON** | 110.1 ± 5.7 | 120.5 ± 6.6 | 8.32 ± 0.46 | 20.78 ± 0.68 | 0.0 MB |
+| 64 | **OFF** | 41.8 ± 0.6 | 41.8 ± 0.6 | 23.92 ± 0.33 | 23.63 ± 0.24 | 0.0 MB |
+| 128 | **ON** | 77.4 ± 5.1 | 89.3 ± 6.7 | 11.26 ± 0.84 | 38.57 ± 0.93 | 0.0 MB |
+| 128 | **OFF** | 25.7 ± 0.3 | 25.6 ± 0.3 | 39.01 ± 0.42 | 36.75 ± 0.05 | 0.0 MB |
 
-## 3. Phân Tích & Kết Luận Kỹ Thuật
+## 3. Phân Tích & Kết Luận Kỹ Thuật Dựa Trên Số Liệu Thực Đo
 
-1. **Hiệu quả Tăng tốc của KV Cache:**
-   - Ở chế độ **Cache OFF**, mỗi bước giải mã mô hình phải tính toán lại toàn bộ ma trận Attention từ đầu trên toàn bộ chuỗi ngữ cảnh $O(N^2)$, khiến độ trễ thế hệ sau (TPOT) tăng lũy tiến theo độ dài ngữ cảnh.
-   - Ở chế độ **Cache ON**, các tensor Key và Value của các bước trước được giữ lại trên VRAM. Mỗi bước chỉ cần forward đúng **1 token mới** với độ phức tạp phép chiếu $O(1)$, giữ cho TPOT gần như phẳng và ổn định.
-2. **Đánh đổi Bộ nhớ (Memory-Compute Tradeoff):**
-   - KV Cache chiếm thêm một phần VRAM tỉ lệ thuận với `batch_size * n_layers * n_heads * seq_len * head_dim * sizeof(dtype)`.
-   - Trên GPU Tesla T4 (16GB), mô hình 13.8M ở context 2048 chiếm dụng peak VRAM hoàn toàn an toàn (< 2GB VRAM), chứng minh tính khả thi tuyệt đối cho việc triển khai suy luận trên thiết bị biên/GPU tầm trung.
+1. **Độ Phức Tạp Thuật Toán & Cơ Chế Tăng Tốc của KV Cache:**
+   - Ở chế độ **Cache OFF**, mỗi bước giải mã mô hình phải tính toán lại toàn bộ ma trận Attention từ đầu trên toàn bộ chuỗi ngữ cảnh. Chi phí tính toán attention cho bước decode thứ $t$ là $O((T_0 + t)^2)$, dẫn đến tổng chi phí decode lũy tiến theo bậc ba $O(N T_0^2 + N^2 T_0 + N^3/3)$. Do đó, thời gian sinh mỗi token (TPOT) tăng liên tục theo chiều dài ngữ cảnh.
+   - Ở chế độ **Cache ON**, các tensor Key và Value của các bước trước được giữ lại trong bộ nhớ. Mỗi bước chỉ cần thực hiện phép chiếu Q, K, V cho **1 token mới** (chi phí chiếu $O(1)$ theo ngữ cảnh) và tính attention dot-product giữa vector Query mới với $T$ vị trí Key/Value đã lưu (chi phí attention $O(T)$). Nhờ vậy, chi phí decode mỗi bước giảm từ $O(T^2)$ xuống $O(T)$, triệt tiêu toàn bộ tính toán dư thừa và giữ TPOT gần như tuyến tính/phẳng.
+   - **Kết quả đo thực tế:** KV Cache đạt tốc độ giải mã nhanh hơn tới **3.46x** so với Cache OFF tại context 128 tokens.
+2. **Đánh Đổi Bộ Nhớ (Memory-Compute Tradeoff):**
+   - Công thức dung lượng lý thuyết của KV Cache cho cả Key và Value:
+     $$M_{KV} = 2 \times \text{batch\_size} \times n_{\text{layers}} \times n_{\text{heads}} \times \text{seq\_len} \times \text{head\_dim} \times \text{sizeof(dtype)}$$
+     *(Hệ số 2 phản ánh việc lưu trữ đồng thời hai tensor Key và Value cho mỗi layer)*.
+   - Dựa trên môi trường thực thi hiện tại (cpu), peak memory cao nhất ghi nhận được trong toàn bộ các lượt đo là **0.0 MB**.
 3. **Tính Đúng Đắn Về Mặt Số Học (Numerical Equivalence Gate):**
-   - Sai số logits giữa Cache ON và OFF được xác minh qua unit test với `max_diff < 1e-4` (machine precision).
-   - Chuỗi văn bản sinh ra bởi thuật toán Greedy hoàn toàn trùng khớp 100% giữa hai chế độ.
+   - Sai số logits giữa Cache ON và OFF đo trực tiếp qua 16 bước decode: `max_diff = 1.07e-06` (ngưỡng dung sai cho phép < 1e-4: **[PASSED] ĐẠT CHUẨN**).
+   - Chuỗi token sinh bởi Greedy Decoding: **[PASSED] TRÙNG KHỚP 100%** giữa hai chế độ.
