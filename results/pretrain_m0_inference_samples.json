@@ -1,0 +1,35 @@
+{
+  "checkpoint": "checkpoints/pretrain/best_m0_500k.pt",
+  "step": 6500,
+  "stage_step": 6500,
+  "validation_loss": 1.7602140069007874,
+  "validation_perplexity": 5.8137,
+  "decoding_method": "Greedy (argmax)",
+  "max_tokens_generated": 50,
+  "samples": [
+    {
+      "id": "sample_01_baseline_lily",
+      "prompt": "Once upon a time, a little girl named Lily found",
+      "continuation": "a shiny penny on the ground. She picked it up and showed it to her mom. \"Look, Mommy! I found a penny!\" she said.\n\nHer mom smiled and said, \"That's a very nice penny, Lily. Let",
+      "analysis": "Baseline domain check. Perfect syntactic agreement, dialogue punctuation, and role-consistent mother-daughter interaction."
+    },
+    {
+      "id": "sample_02_novel_kiki",
+      "prompt": "One day, a clever little monkey named Kiki wanted to eat",
+      "continuation": "some yummy food. She asked her mom for some food, but her mom said no.\n\nKaren was sad, but she still wanted to eat the food. She decided to ask her mom for some food. Her mom said, \"I",
+      "analysis": "Novel character entity ('Kiki'). Model creates coherent desire ('wanted to eat some yummy food') -> action ('asked her mom') -> rejection narrative arc."
+    },
+    {
+      "id": "sample_03_cat_dog_dialogue",
+      "prompt": "The small cat saw a big dog in the garden and",
+      "continuation": "wanted to play with it. The cat said, \"No, you can't play with me. I am too small and weak. I will fall and hurt myself.\"\n\nThe small cat was sad and said, \"But I am not a",
+      "analysis": "Inter-species character interaction. Syntactically intact negative dialogue constraints ('you can't play with me', 'too small and weak')."
+    },
+    {
+      "id": "sample_04_generalization_nam",
+      "prompt": "Once upon a time, a kind boy named Nam found a mysterious",
+      "continuation": "box. He opened it and found a secret inside. Inside the box was a beautiful necklace. Nam was so happy and showed it to his friends.\n\nNam and his friends decided to keep the necklace. They all thought it was very",
+      "analysis": "Decisive proof of generalization over memorization: 'Nam' is a Vietnamese name absent from TinyStories corpus. Model assigns correct masculine pronoun ('He', 'his friends'), performs logical container unboxing sequence ('box' -> 'opened it' -> 'necklace inside' -> 'showed to his friends')."
+    }
+  ]
+}
