@@ -36,12 +36,49 @@ from src.inference.engine import InferenceEngine, GenerationConfig, verify_cache
 def find_best_checkpoint(checkpoint_arg: Optional[str] = None) -> Optional[str]:
     """
     Selects the best available checkpoint robustly.
-    If checkpoint_arg is explicitly specified by user, it MUST exist; otherwise raises FileNotFoundError.
+    If checkpoint_arg is explicitly specified by user, it resolves files, directories,
+    and automatically reconstructs unzipped PyTorch checkpoints if needed.
     """
     if checkpoint_arg is not None:
-        if not os.path.isfile(checkpoint_arg):
-            raise FileNotFoundError(f"Checkpoint override path specified but does not exist: {checkpoint_arg}")
-        return checkpoint_arg
+        # 1. Normalize accidental Kaggle URL / web prefix
+        clean_path = checkpoint_arg
+        if "/kaggle/input/datasets/" in clean_path:
+            clean_path = re.sub(r"/kaggle/input/datasets/[^/]+/", "/kaggle/input/", clean_path)
+
+        if not os.path.exists(clean_path) and os.path.exists(checkpoint_arg):
+            clean_path = checkpoint_arg
+
+        # 2. If it is already a valid file, return directly
+        if os.path.isfile(clean_path):
+            return clean_path
+
+        # 3. If it is a directory, check for .pt files or unzipped PyTorch structure
+        if os.path.isdir(clean_path):
+            pt_files = glob.glob(os.path.join(clean_path, "**/*.pt"), recursive=True)
+            if pt_files:
+                # Return the best .pt candidate
+                for f in pt_files:
+                    if "best" in os.path.basename(f).lower():
+                        return f
+                return pt_files[0]
+
+            # Check if directory contains an unzipped PyTorch checkpoint (data.pkl or tmp_ckpt_*)
+            subdirs = [os.path.join(clean_path, d) for d in os.listdir(clean_path) if os.path.isdir(os.path.join(clean_path, d))]
+            is_unzipped = (
+                os.path.exists(os.path.join(clean_path, "data.pkl")) or
+                any(os.path.exists(os.path.join(sd, "data.pkl")) for sd in subdirs)
+            )
+            if is_unzipped:
+                out_dir = "/kaggle/working" if os.path.exists("/kaggle/working") else tempfile.gettempdir()
+                target_base = os.path.join(out_dir, "best_m0_recovered")
+                target_pt = f"{target_base}.pt"
+                print(f"[*] Phát hiện checkpoint PyTorch dạng giải nén. Đang đóng gói lại thành: {target_pt}...")
+                shutil.make_archive(target_base, "zip", clean_path)
+                os.replace(f"{target_base}.zip", target_pt)
+                print(f"✅ Đã khôi phục checkpoint thành công tại: {target_pt}")
+                return target_pt
+
+        raise FileNotFoundError(f"Checkpoint override path specified but does not exist: {checkpoint_arg}")
 
     search_dirs = [
         "checkpoints/pretrain",

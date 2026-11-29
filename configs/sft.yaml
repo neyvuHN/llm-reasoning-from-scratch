@@ -1,0 +1,68 @@
+# Configuration for Chain-of-Thought SFT (M2) and Answer-Only SFT (M1)
+# Aligned with Master Plan v2 & Scientific Peer Review
+
+project:
+  name: llm-reasoning-from-scratch
+  direction: reasoning_test_time_compute
+  seed: 42
+  hardware: kaggle_gpu_t4
+
+tokenizer:
+  path: "artifacts/tokenizer"
+  vocab_size: 8192
+
+model:
+  vocab_size: 8192
+  d_model: 384
+  n_layers: 6
+  n_heads: 6
+  head_dim: 64
+  intermediate_size: 1024
+  max_seq_len: 2304
+  norm_type: rmsnorm
+  norm_eps: 1.0e-5
+  ffn_type: swiglu
+  rope:
+    base: 10000.0
+  weight_tying: true
+  dropout: 0.0
+
+sft:
+  seq_len: 512
+  batch_size: 8
+  grad_accum_steps: 4
+  epochs: 10
+  early_stopping_patience: 4
+  learning_rate: 1.0e-4
+  min_lr_ratio: 0.1
+  warmup_ratio: 0.05
+  weight_decay: 0.05
+  grad_clip: 1.0
+  precision: fp16
+  eval_steps: 100
+  quick_eval_samples: 50
+  full_eval_samples: 500
+  save_steps: 500
+  log_steps: 20
+  cot_train_file: "data/processed/cot_sft_train.jsonl"
+  cot_val_file: "data/processed/cot_sft_val.jsonl"
+  answer_only_train_file: "data/processed/answer_only_sft_train.jsonl"
+  answer_only_val_file: "data/processed/answer_only_sft_val.jsonl"
+  cot_checkpoint_dir: "checkpoints/sft_cot"
+  cot_log_dir: "logs/sft_cot"
+  answer_only_checkpoint_dir: "checkpoints/sft_answer_only"
+  answer_only_log_dir: "logs/sft_answer_only"
+
+logging:
+  backend: tensorboard
+  export_formats: [csv, jsonl]
+  flush_steps: 50
+
+checkpointing:
+  storage: kaggle_dataset
+  periodic_steps: 500
+  save_best: true
+  save_latest: true
+  save_optimizer_state: true
+  save_rng_state: true
+  resume_training: true
