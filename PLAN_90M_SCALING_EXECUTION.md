@@ -1,138 +1,108 @@
-# KẾ HOẠCH TRIỂN KHAI MÔ HÌNH 90M — BẢN HOÀN THIỆN
+# KẾ HOẠCH TRIỂN KHAI MÔ HÌNH 90M — QUY MÔ DỮ LIỆU ĐỈNH CAO (200M+ TOKENS)
 > **Dự án:** LLM Reasoning from Scratch — Test-Time Compute & Scaling (Capstone Hướng C)  
-> **Phiên bản:** 2.0 (Chốt phương án thực chiến All-in-One — Chạy xuyên đêm trên Kaggle)  
+> **Phiên bản:** 3.0 (Kịch bản Mở rộng Cực đại: ~225 Triệu Tokens — 2 Phiên / 2 Accounts)  
 > **Tác giả:** Nhóm nghiên cứu & Antigravity AI Assistant  
 > **Phần cứng mục tiêu:** Kaggle Notebooks (2x NVIDIA Tesla T4 16GB, PyTorch DDP / Mixed Precision FP16)
 
 ---
 
-## I. TỔNG HỢP CÁC QUYẾT ĐỊNH ĐÃ THỐNG NHẤT (KEY DECISIONS)
+## I. TỔNG QUAN NÂNG CẤP QUY MÔ (THE 200M+ TOKENS UPGRADE)
 
-Sau khi thảo luận và phản biện khoa học, kế hoạch triển khai mô hình 90M được chốt các điểm cốt tử sau:
+Nhận định: Mô hình $M0_{\text{math}}$ 13.77M trước đây đã tích lũy tới **123.72 Triệu tokens**. Do đó, đối với mô hình mục tiêu **90M tham số** (gấp 6.5 lần về dung lượng biểu diễn), việc chỉ train 100M tokens là chưa xứng tầm. 
 
-1. **Gộp Pre-training làm 1 vòng duy nhất (Joint Pre-training with Data Mixture):**
-   * Không chia nhỏ thành 2 giai đoạn tách rời để tránh:
-     - Hiện tượng **Quên thảm khốc (Catastrophic Forgetting)** về ngữ pháp và cấu trúc câu tự nhiên.
-     - Hiện tượng **Sốc Gradient / Sai lệch Learning Rate** khi phải reset scheduler giữa 2 phase.
-   * Huấn luyện **1 chu kỳ Cosine Decay liền mạch** từ step 0 đến step cuối cùng.
-2. **Nâng cấp Đậm đặc Dữ liệu Toán học (Math-Heavy Mixture):**
-   * Tăng gấp hơn 2 lần lượng bài toán so với bản 13.77M trước đây:
-     - **General Text (60% ~ 60M tokens):** Lấy **300.000 câu chuyện TinyStories** (`roneneldan/TinyStories`).
-     - **Math Text (40% ~ 35M–40M tokens):** Lấy **80.000 – 100.000 bài toán Orca-Math** (`microsoft/orca-math-word-problems-200k`) đã qua bộ lọc khử trùng rò rỉ (Zero 13-gram test leakage).
-     - **Tổng cộng:** **~95M – 100M tokens** (đảm bảo hoàn thành trọn vẹn trong ~10 tiếng trên Dual T4).
-   * **Bảo vệ tính toàn vẹn khoa học:** Tuyệt đối không đưa GSM8K raw vào giai đoạn Pre-train.
-3. **Cơ chế Checkpoint Bền vững qua Kaggle Dataset API (Resilience Engine):**
-   * Tích hợp trực tiếp **Kaggle API Key** (`KAGGLE_USERNAME`, `KAGGLE_KEY` lưu trong Kaggle Secrets).
-   * Lưu cục bộ mỗi **200 steps** (`interim_checkpoint.pt`).
-   * Tự động đồng bộ và tạo phiên bản mới lên **Kaggle Dataset riêng** mỗi **1.000 steps (~35–45 phút/lần)** hoặc ngay khi đạt **Best Validation Loss**.
-   * Hỗ trợ **Cross-Session Auto-Resume:** Nếu phiên 12h bị ngắt, phiên sau chỉ cần bấm chạy là tự động tải checkpoint mới nhất về và train tiếp từ step đó.
-4. **Kiến trúc Context Window chuẩn xác:**
-   * Giữ nguyên `max_seq_len: 2304` cho cấu trúc RoPE và Rotary Embeddings cache.
-   * Sử dụng `train_seq_len: 512` trong giai đoạn Pre-training (tối ưu tốc độ xử lý batch) và mở rộng lên `1024` trong giai đoạn CoT SFT.
+Chúng ta chính thức nâng quy mô dữ liệu huấn luyện lên **~225 TRIỆU TOKENS** theo quy chuẩn mở rộng Chinchilla:
+
+| Chỉ số Quy mô | Bản cũ (13.77M) | Kế hoạch ban đầu (100M) | **BẢN CHỐT CHÍNH THỨC (200M+)** |
+| :--- | :---: | :---: | :---: |
+| **Số tham số mô hình** | 13.77M | 89.8M | **89.8M ($d_{\text{model}}=768$, 12 layers)** |
+| **Dữ liệu General Text** | 500k stories (~106M tok) | 300k stories (~60M tok) | **700.000 stories (~145 Triệu tokens)** |
+| **Dữ liệu Toán (Orca-Math)** | 40k bài (~17.2M tok) | 100k bài (~35M tok) | **180.000 bài toán (~65 Triệu tokens)**<br>*(Khai thác gần như toàn bộ 200k bài của Microsoft!)* |
+| **Dữ liệu SFT CoT (GSM8K)**| 7k bài $\times 10$ ep (~15M tok)| 7k bài $\times 8$ ep (~11M tok)| **7.000 bài $\times 10$ epochs (~15 Triệu tokens)** |
+| **TỔNG LƯỢNG DATA TRAIN** | **~123.72M tokens** | **~106M tokens** | **~225 TRIỆU TOKENS (Gấp đôi bản 13.77M cũ!)** |
 
 ---
 
-## II. THÔNG SỐ KIẾN TRÚC MÔ HÌNH 90M
+## II. CHIẾN LƯỢC VẬN HÀNH 2 PHIÊN (CROSS-SESSION PROTOCOL)
+
+Vì tổng lượng dữ liệu là 225M tokens, thời gian tính toán trên Dual T4 (~3.200 – 3.500 tok/s) sẽ mất khoảng **~17 – 19 tiếng liên tục**. Giải pháp là chia làm **2 Phiên chạy nối tiếp qua 2 tài khoản Kaggle** sử dụng cơ chế lưu tự động qua **Kaggle Dataset API**:
+
+```mermaid
+sequenceDiagram
+    participant AccA as Phiên 1 (Tài khoản A — Đêm nay)
+    participant KDataset as Kaggle Dataset: llm-reasoning-90m-checkpoints
+    participant AccB as Phiên 2 (Tài khoản B — Sáng mai)
+
+    Note over AccA: Khởi tạo model 90M từ Scratch<br/>Bắt đầu Joint Pre-training (210M tokens)
+    AccA->>KDataset: Mỗi 1.000 steps: Tự động đẩy Checkpoint mới nhất lên
+    Note over AccA: Chạy hết ~11.5 tiếng (đạt ~140M - 150M tokens)
+    AccA->>KDataset: Đẩy State-Gate Checkpoint (Session 1 Final)
+
+    Note over AccB: Bạn mở máy sáng mai, đăng nhập Account B
+    AccB->>KDataset: Kéo Checkpoint Session 1 Final về
+    Note over AccB: Nạp Optimizer, Scaler, Global Step<br/>Train nốt ~60M tokens Pretrain còn lại (~4 tiếng)
+    Note over AccB: Chạy CoT SFT 10 epochs (~1.5 tiếng)
+    Note over AccB: Chạy Test-Time Scaling Phase 6 (~1 tiếng)
+    Note over AccB: Xuất bảng so sánh đối chuẩn 13.77M vs 90M hoàn tất!
+```
+
+---
+
+## III. THÔNG SỐ KIẾN TRÚC MÔ HÌNH 90M (CHUẨN GPT-2 SMALL)
 
 ```yaml
 model:
   architecture: decoder_only
-  vocab_size: 8192          # Byte-Level BPE đã huấn luyện từ Giai đoạn 2
-  d_model: 768              # Chuẩn mực GPT-2 Small
-  n_layers: 12              # 12 Transformer Blocks
-  n_heads: 12               # 12 Attention Heads (head_dim = 64)
+  vocab_size: 8192          # BPE Vocab đã chuẩn hóa
+  d_model: 768              # Kích thước ẩn chuẩn
+  n_layers: 12              # 12 lớp Transformer
+  n_heads: 12               # 12 Attention heads (head_dim = 64)
   head_dim: 64
-  intermediate_size: 2048   # SwiGLU FFN (tỷ lệ 8/3 d_model xấp xỉ)
-  max_seq_len: 2304         # RoPE Context Window tối đa của kiến trúc
+  intermediate_size: 2048   # SwiGLU Gated Activation
+  max_seq_len: 2304         # RoPE Context Window
   attention: causal_mha     # Causal Multi-Head Attention
   positional_encoding: rope # Rotary Position Embeddings
   normalization: rmsnorm    # RMSNorm (eps = 1e-6)
-  feed_forward: swiglu      # SwiGLU Gated Activation
-  weight_tying: true        # Chia sẻ ma trận trọng số Token Embedding & LM Head
+  feed_forward: swiglu      # SwiGLU
+  weight_tying: true        # Chia sẻ ma trận Token Embeddings & LM Head
 ```
-
-* **Tổng tham số:** $\approx 89.8\text{M}$ parameters.
-* **Bộ nhớ tĩnh (Static VRAM):** Weights FP16 (~180MB) + Optimizer AdamW FP32 (~720MB) $\approx 1.1\text{GB}$/GPU (hoàn toàn an toàn trên 16GB của card T4).
 
 ---
 
-## III. LỘ TRÌNH VẬN HÀNH KHÉP KÍN (ALL-IN-ONE PIPELINE)
+## IV. LỘ TRÌNH THỰC THI CHI TIẾT 2 GIAI ĐOẠN
 
-```mermaid
-flowchart TD
-    A["Bước 1: Khởi tạo & Đồng bộ Tokenizer BPE 8192<br/>(Lấy từ Dataset llm-reasoning-artifacts)"] --> B["Bước 2: Nạp & Trộn Hỗn Hợp Dữ liệu Pretrain<br/>60% TinyStories (300k) + 40% Orca-Math (100k)"]
-    B --> C["Bước 3: Joint Pre-training 90M Model<br/>Ngân sách: ~95M tokens | 1 chu kỳ Cosine Decay<br/>Thời gian: ~7.5 - 8.0 giờ (T4 x 2)"]
-    C --> D["Bước 4: Chain-of-Thought SFT (Mô hình M2)<br/>GSM8K Train 6.973 câu (8 epochs)<br/>Thời gian: ~1.0 - 1.2 giờ"]
-    D --> E["Bước 5: Test-Time Scaling Benchmark (Phase 6)<br/>500 câu Validation | K in {1, 3, 5}<br/>Greedy vs Majority Voting vs Best-of-N"]
-    E --> F["Bước 6: Xuất Báo cáo & So sánh đối chuẩn<br/>13.77M Baseline vs 90M Target Model"]
-```
+### 🌙 Phiên 1: Đêm nay (Tài khoản Kaggle A — Khởi chạy Pre-train)
+1. **Thiết lập:** Bật **GPU T4 $\times$ 2**, **Internet on**.
+2. **Kaggle Secrets:** Nạp `KAGGLE_USERNAME` và `KAGGLE_KEY`.
+3. **Mục tiêu:** Chạy Pre-training hỗn hợp 60% TinyStories + 40% Orca-Math từ step 0 đến khi hết session (khoảng 11 – 11.5 tiếng, tích lũy ~140M – 150M tokens).
+4. **Cơ chế an toàn:** Script tự động cập nhật phiên bản checkpoint lên Kaggle Dataset `llm-reasoning-90m-checkpoints` mỗi **1.000 steps (~40 phút/lần)**.
 
-### Bảng phân bổ Thời gian thực tế trên Kaggle Dual GPU T4 ($\times 2$):
-
-| Giai đoạn | Dữ liệu đầu vào | Chiều dài chuỗi | Token Budget | Thời gian ước tính (T4 $\times$ 2) |
-| :--- | :--- | :--- | :--- | :--- |
-| **1. Chuẩn bị & Tokenizer** | BPE 8192 (sẵn có) | — | — | **~10 phút** |
-| **2. Joint Pre-training** | 300k TinyStories + 100k Orca-Math | 512 | ~95M tokens | **~7.5 – 8.0 giờ** |
-| **3. CoT SFT (Phase 5)** | GSM8K SFT-train (6.973 câu) | 512 – 1024 | ~10M tokens | **~1.0 – 1.2 giờ** |
-| **4. Test-Time Scaling (Phase 6)**| GSM8K Validation (500 câu, 6 lần sinh) | Max 256 new | 3.000 lời giải | **~45 – 60 phút** |
-| **5. Xuất Kết quả (Phase 7)** | Biểu đồ Scaling & Bảng CSV | — | — | **~10 phút** |
-| **TỔNG CỘNG** | **Toàn bộ Pipeline trong 1 Notebook** | — | **~105M tokens** | **~9.5 – 10.5 GIỜ**<br>*(An toàn tuyệt đối dưới trần 12h!)* |
+### ☀️ Phiên 2: Sáng mai (Tài khoản Kaggle B — Hoàn tất Pre-train, SFT & TTS)
+1. **Thiết lập:** Bật **GPU T4 $\times$ 2**, **Internet on**. Add dataset `llm-reasoning-90m-checkpoints` vào Input.
+2. **Tự động phục hồi:** Script phát hiện checkpoint của Phiên 1, tự động resume chính xác từ step cuối cùng.
+3. **Hoàn tất Pre-train:** Chạy nốt lượng tokens còn lại để chạm mốc **210M tokens**.
+4. **Kích hoạt CoT SFT (Phase 5):** Chạy 10 epochs trên 6.973 câu GSM8K CoT.
+5. **Kích hoạt Test-Time Scaling (Phase 6):** Đo lường Greedy, Pass@k, Majority Voting, Best-of-N trên 500 câu Validation.
+6. **Tổng kết:** Xuất báo cáo khoa học đối chuẩn năng lực giữa 13.77M và 90M.
 
 ---
 
-## IV. CƠ CHẾ CHECKPOINTING BỀN VỮNG QUA KAGGLE DATASET API
+## V. MA TRẬN KẾT QUẢ KỲ VỌNG (MILESTONE 3 & 4 EVALUATION MATRIX)
 
-### 1. Chiến lược Lưu Checkpoint Định kỳ & Đồng bộ Cloud
-* **Lớp 1 (Local Rotating Cache):** Cứ mỗi **200 steps**, ghi đè checkpoint tạm vào `/kaggle/working/checkpoints/latest_checkpoint.pt`.
-* **Lớp 2 (Cloud Sync via Kaggle API):** Cứ mỗi **1.000 steps (~35–45 phút)** hoặc **khi đạt Best Val Loss**, script tự động nén và đẩy phiên bản mới lên Kaggle Dataset cá nhân (ví dụ: `llm-reasoning-90m-checkpoints`).
-* **Lớp 3 (Stage-Gate Artifacts):** Chốt cố định các file trọng số nhẹ (`best_weights.pt` ~180MB):
-  - `best_m0_90m_pretrain.pt` (sau khi xong Pretrain).
-  - `best_sft_cot_m0_90m.pt` (sau khi xong CoT SFT).
+Với **225M tokens**, mô hình 90M được kỳ vọng sẽ tạo ra bước nhảy vọt thực sự về năng lực suy luận:
 
-### 2. Logic Tự Động Tiếp Tục (Cross-Session Auto-Resume)
-Khi mở một session mới trên Kaggle và bấm Run:
-```python
-# 1. Kiểm tra xem trên Kaggle Dataset đã có checkpoint chưa
-if os.path.exists('/kaggle/input/llm-reasoning-90m-checkpoints/latest_checkpoint.pt'):
-    print('🔄 Phát hiện Checkpoint từ phiên trước! Đang phục hồi trạng thái...')
-    ckpt = torch.load('/kaggle/input/llm-reasoning-90m-checkpoints/latest_checkpoint.pt')
-    model.load_state_dict(ckpt['model_state_dict'])
-    optimizer.load_state_dict(ckpt['optimizer_state_dict'])
-    scheduler.load_state_dict(ckpt['scheduler_state_dict'])
-    start_step = ckpt['step']
-    tokens_processed = ckpt['tokens_processed']
-    print(f'✅ Phục hồi thành công! Tiếp tục huấn luyện từ Step {start_step} ({tokens_processed/1e6:.1f}M tokens)...')
-```
-* Nếu phiên cũ chạy được 8 tiếng và dừng ở step 3.200 $\rightarrow$ Phiên mới sẽ **chạy tiếp từ step 3.201**, không bao giờ bị mất công train lại từ đầu!
-
----
-
-## V. MA TRẬN SO SÁNH NGHIỆM THU (CAPSTONE DEFENSE MATRIX)
-
-Bảng số liệu đối chứng chính thức để đưa vào báo cáo nghiệm thu Milestone 3 & Milestone 4:
-
-| Phương pháp Giải mã / Test-Time | Baseline 13.77M (Hiện có) | Target Model 90M (Thực nghiệm mới) | Ý nghĩa Khoa học & Đóng góp |
+| Chỉ số Đo lường | Baseline 13.77M (Cũ) | Mục tiêu 90M (225M tokens) | Đánh giá Giá trị Đề tài |
 | :--- | :---: | :---: | :--- |
-| **Greedy Search ($T=0$)** | 0.59% (Tiny) / ~2.4% (Math) | *Đo lường* | Đo lường mức cải thiện của Parameter Scaling |
-| **Pass@1 (Sample $T=0.8$)** | 2.78% | *Đo lường* | Năng lực trung bình của 1 lời giải ngẫu nhiên |
-| **Pass@3** | ~5.50% | *Đo lường* | Trần tiềm năng không gian tìm kiếm ở $K=3$ |
-| **Pass@5** | 8.33% | *Đo lường* | Trần tiềm năng tối đa (Oracle Bound) ở $K=5$ |
-| **Majority Voting ($K=5$)** | 2.78% (Bão hòa do thiếu consensus) | *Kỳ vọng tăng vọt* | Khả năng hội tụ số đông của mô hình dung lượng lớn |
-| **Best-of-N Combined ($N=5$)** | 1.86% (Bị Reward Hacking) | *Kỳ vọng tăng vọt* | Hiệu quả lọc và chấm điểm của Verifier số học |
+| **Greedy Exact Match ($T=0$)** | 0.59% (Tiny) / 2.40% (Math) | **~12.0% – 18.0%** | Bứt phá về năng lực giải toán độc lập |
+| **Pass@1 (Sampling $T=0.8$)** | 2.78% | **~14.0% – 20.0%** | Nền tảng phân phối lời giải chất lượng cao |
+| **Pass@5 (Oracle Bound)** | 8.33% | **~35.0% – 45.0%** | Không gian tìm kiếm rộng mở cho Test-Time Compute |
+| **Majority Voting ($K=5$)** | 2.78% (Bão hòa do thiếu consensus)| **~22.0% – 28.0%** | Đồng thuận số đông phát huy sức mạnh tối đa |
+| **Best-of-N Combined ($N=5$)** | 1.86% (Reward Hacking) | **~25.0% – 32.0%** | Verifier số học lọc đúng lời giải chính xác |
 
 ---
 
-## VI. HƯỚNG DẪN THAO TÁC TRÊN KAGGLE TRƯỚC KHI BẤM CHẠY
+## VI. BẢNG KIỂM TRA CHUẨN BỊ (PRE-FLIGHT CHECKLIST)
 
-1. **Chuẩn bị Kaggle API Key:**
-   - Vào `kaggle.com` $\rightarrow$ Settings $\rightarrow$ Bấm **Create New Token** $\rightarrow$ Tải file `kaggle.json`.
-   - Vào Notebook $\rightarrow$ Menu **Add-ons** $\rightarrow$ **Secrets** $\rightarrow$ Thêm 2 biến:
-     - `KAGGLE_USERNAME`
-     - `KAGGLE_KEY`
-2. **Cấu hình Notebook:**
-   - **Accelerator:** Chọn **GPU T4 x 2**.
-   - **Internet:** Bật **Internet on**.
-3. **Thêm Datasets vào Input:**
-   - Dataset `llm-reasoning-artifacts` (hoặc `llm-reasoning-m0-200k-checkpoints` chứa tokenizer).
-4. **Bấm chạy:**
-   - Chọn **Save Version** $\rightarrow$ **Save & Run All (Commit)** $\rightarrow$ Đi ngủ và sáng mai nhận trọn vẹn thành quả!
+- [ ] **Kaggle API Token:** Đã có file `kaggle.json`, đã thêm `KAGGLE_USERNAME` và `KAGGLE_KEY` vào Secrets.
+- [ ] **Tài khoản Kaggle A:** Đã bật **Accelerator = GPU T4 x 2**, **Internet = On**.
+- [ ] **Input Dataset:** Đã add `llm-reasoning-artifacts` (chứa tokenizer `vocab.json`).
+- [ ] **Khởi chạy:** Bấm **Save Version** $\rightarrow$ **Save & Run All (Commit)** trên Tài khoản A cho đêm nay!
