@@ -272,13 +272,16 @@ def train_sft(
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"=== Starting SFT Training Engine ({mode.upper()}) on {device} (Seed: {seed}) ===")
 
-    # Setup mode-specific directories (Fix Lỗi 1)
+    # Setup mode-specific directories & tags (Distinguishes different base model runs)
     sft_cfg = config.get("sft", {})
-    tag = "sft_cot" if mode == "cot" else "sft_answer_only"
+    if output_dir:
+        tag = os.path.basename(output_dir.rstrip("/\\"))
+    else:
+        tag = "sft_cot" if mode == "cot" else "sft_answer_only"
     default_ckpt = sft_cfg.get(f"{'cot' if mode == 'cot' else 'answer_only'}_checkpoint_dir", f"checkpoints/{tag}")
     default_log = sft_cfg.get(f"{'cot' if mode == 'cot' else 'answer_only'}_log_dir", f"logs/{tag}")
     ckpt_dir = output_dir or default_ckpt
-    tensorboard_log_dir = log_dir or default_log
+    tensorboard_log_dir = log_dir or (f"logs/{tag}" if output_dir else default_log)
     os.makedirs(ckpt_dir, exist_ok=True)
     os.makedirs(tensorboard_log_dir, exist_ok=True)
 
