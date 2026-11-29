@@ -1,0 +1,66 @@
+# Configuration for 90M Model Chain-of-Thought SFT (Phase 5)
+# Aligned with PLAN_90M_SCALING_EXECUTION.md (Expanded Seq Len 1024, 10 Epochs)
+
+project:
+  name: llm-reasoning-from-scratch-90m
+  direction: reasoning_test_time_compute
+  seed: 42
+  hardware: kaggle_dual_gpu_t4
+
+tokenizer:
+  path: "artifacts/tokenizer"
+  vocab_size: 8192
+
+model:
+  architecture: decoder_only
+  vocab_size: 8192
+  d_model: 768
+  n_layers: 12
+  n_heads: 12
+  head_dim: 64
+  intermediate_size: 2048
+  max_seq_len: 2304
+  norm_type: rmsnorm
+  norm_eps: 1.0e-6
+  ffn_type: swiglu
+  rope:
+    base: 10000.0
+  weight_tying: true
+  dropout: 0.0
+
+sft:
+  seq_len: 1024               # Context window expanded to 1024 for CoT reasoning
+  batch_size: 4               # Per-GPU batch size (4 x 2 GPUs = 8 global batch)
+  grad_accum_steps: 4         # Effective batch size = 32 sequences (32,768 tokens)
+  epochs: 10                  # 10 epochs on GSM8K CoT (~15M tokens)
+  early_stopping_patience: 4
+  learning_rate: 1.0e-4
+  min_lr_ratio: 0.1
+  warmup_ratio: 0.05
+  weight_decay: 0.05
+  grad_clip: 1.0
+  precision: fp16
+  eval_steps: 100
+  quick_eval_samples: 50
+  full_eval_samples: 500
+  save_steps: 250
+  log_steps: 20
+  cot_train_file: "data/processed/cot_sft_train.jsonl"
+  cot_val_file: "data/processed/cot_sft_val.jsonl"
+  cot_checkpoint_dir: "checkpoints/sft_90m_cot"
+  cot_log_dir: "logs/sft_90m_cot"
+
+resilience:
+  storage: kaggle_dataset
+  dataset_slug: "llm-reasoning-90m-checkpoints"
+  interim_save_steps: 100
+  cloud_sync_steps: 250
+  save_best: true
+  save_latest: true
+  save_weights_only: true
+  resume_training: true
+
+logging:
+  backend: tensorboard
+  export_formats: [csv, jsonl]
+  flush_steps: 20

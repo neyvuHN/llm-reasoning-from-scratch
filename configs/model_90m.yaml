@@ -1,0 +1,86 @@
+project:
+  name: llm-reasoning-from-scratch-90m
+  direction: reasoning_test_time_compute
+  seed: 42
+  hardware: kaggle_dual_gpu_t4
+
+tokenizer:
+  type: byte_level_bpe
+  implementation: from_scratch
+  vocab_size: 8192
+  path: "artifacts/tokenizer"
+  special_tokens:
+    bos: "<bos>"
+    eos: "<eos>"
+    pad: "<pad>"
+    unk: "<unk>"
+    think_start: "<think>"
+    think_end: "</think>"
+    answer_start: "<answer>"
+    answer_end: "</answer>"
+
+model:
+  architecture: decoder_only
+  vocab_size: 8192
+  d_model: 768
+  n_layers: 12
+  n_heads: 12
+  head_dim: 64
+  intermediate_size: 2048
+  max_seq_len: 2304
+  norm_type: rmsnorm
+  norm_eps: 1.0e-6
+  ffn_type: swiglu
+  rope:
+    base: 10000.0
+  weight_tying: true
+  dropout: 0.0
+
+training:
+  seq_len: 512
+  batch_size: 16
+  grad_accum_steps: 2
+  precision: fp16
+  optimizer: adamw
+  learning_rate: 3.0e-4
+  min_lr_ratio: 0.1
+  warmup_ratio: 0.05
+  weight_decay: 0.1
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip: 1.0
+  epochs: 1
+  total_target_tokens: 210000000
+
+data_mixture:
+  tinystories_samples: 700000
+  orca_math_samples: 180000
+  tinystories_tokens_approx: 145000000
+  orca_math_tokens_approx: 65000000
+  target_pretrain_tokens: 210000000
+  token_ratio_stories: 0.69
+  token_ratio_math: 0.31
+  mixture_strategy: "natural_packing_stream"
+  anti_leakage:
+    benchmark_dataset: "openai/gsm8k"
+    split: "test"
+    filter_methods: ["exact_match", "13_gram_overlap", "jaccard_0.7"]
+
+resilience:
+  storage: kaggle_dataset
+  checkpoint_dir: "checkpoints/pretrain_90m"
+  dataset_slug: "llm-reasoning-90m-checkpoints"
+  interim_save_steps: 200
+  cloud_sync_steps: 1000
+  eval_steps: 500
+  eval_samples: 100
+  save_best: true
+  save_latest: true
+  save_weights_only: true
+  resume_training: true
+
+logging:
+  backend: tensorboard
+  log_dir: "logs/pretrain_90m"
+  export_formats: [csv, jsonl]
+  flush_steps: 50
