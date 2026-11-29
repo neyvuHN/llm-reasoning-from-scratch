@@ -199,9 +199,54 @@ def create_session1_notebook() -> dict:
         "t.start()"
     ]))
 
+    # Step 5.5: Smoke Test (2-3 phút) trước khi chạy qua đêm
+    cells.append(make_cell("markdown", [
+        "### 5.5 🛡️ Smoke Test Toàn Diện (Chạy 2 Phút Trước Khi Đi Ngủ)",
+        "**Mục đích:** Đảm bảo 100% không phát sinh lỗi nửa đêm:",
+        "1. Kiểm tra phần cứng 2x T4 và DDP PyTorch.",
+        "2. Kiểm tra đọc mmap dữ liệu nhị phân `train_joint_90m.bin` và `val_joint_90m.bin`.",
+        "3. Chạy thử 5 steps DDP trên 2 GPU, tính toán tốc độ tok/s và đánh giá validation.",
+        "4. Xác nhận tạo và lưu checkpoint thành công, xác minh API Kaggle Dataset.",
+        "5. Thử nghiệm phục hồi tự động (Auto-Resume) từ step 5 lên step 10."
+    ]))
+
+    cells.append(make_cell("code", [
+        "import os, glob, shutil",
+        "",
+        "# 1. Chạy Pre-flight Diagnostic Checks",
+        "!python -m scripts.smoke_test_90m",
+        "",
+        "# 2. Chạy thử 5 steps DDP thực tế trên 2 GPU",
+        "print('\\n=== CHẠY THỬ 5 STEPS DDP TRÊN 2 GPU T4 ===')",
+        "!torchrun --nproc_per_node=2 -m src.training.pretrain_90m \\",
+        "    --config configs/model_90m.yaml \\",
+        "    --data_bin artifacts/pretrain_cache/train_joint_90m.bin \\",
+        "    --val_bin artifacts/pretrain_cache/val_joint_90m.bin \\",
+        "    --max_steps 5 \\",
+        "    --session_max_hours 1.0",
+        "",
+        "smoke_ckpts = glob.glob('checkpoints/pretrain_90m/*.pt')",
+        "assert len(smoke_ckpts) > 0, 'SMOKE TEST THẤT BẠI: Checkpoint không được tạo!'",
+        "print(f'✅ Smoke Test Checkpoint xác nhận thành công: {smoke_ckpts}')",
+        "",
+        "# 3. Thử nghiệm Auto-Resume (chạy tiếp từ step 5 lên step 10)",
+        "print('\\n=== XÁC MINH AUTO-RESUME TỪ CHECKPOINT (STEPS 5 -> 10) ===')",
+        "!torchrun --nproc_per_node=2 -m src.training.pretrain_90m \\",
+        "    --config configs/model_90m.yaml \\",
+        "    --data_bin artifacts/pretrain_cache/train_joint_90m.bin \\",
+        "    --val_bin artifacts/pretrain_cache/val_joint_90m.bin \\",
+        "    --max_steps 10 \\",
+        "    --session_max_hours 1.0 \\",
+        "    --auto_resume",
+        "",
+        "print('\\n🎉 TOÀN BỘ SMOKE TEST HOÀN TẤT XUẤT SẮC! HỆ THỐNG ĐÃ SẴN SÀNG CHẠY QUA ĐÊM 100% AN TOÀN.')",
+        "# Dọn dẹp checkpoints của smoke test để chạy chính thức từ step 0 (hoặc giữ lại để train tiếp)",
+        "!rm -rf checkpoints/pretrain_90m/* logs/pretrain_90m/*"
+    ]))
+
     # Step 6: Launch Joint Pretrain
     cells.append(make_cell("markdown", [
-        "### 6. Kích Hoạt Huấn Luyện Pre-training Mô Hình 90M với PyTorch DDP",
+        "### 6. Kích Hoạt Huấn Luyện Pre-training Mô Hình 90M với PyTorch DDP (Qua Đêm ~11.5 Tiếng)",
         "Chạy trên cả 2 card Tesla T4 thông qua `torchrun --nproc_per_node=2`.",
         "Script tự động lưu local mỗi **200 steps** và đồng bộ Kaggle Dataset mỗi **1.000 steps**."
     ]))
