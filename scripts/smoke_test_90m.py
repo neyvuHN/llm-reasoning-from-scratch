@@ -59,6 +59,15 @@ def run_smoke_test(
 
     # 2. Kaggle Secrets & API Ping
     print("\n[Check 2/5] Kaggle API Credentials & Dataset Resilience Ping...")
+    if not os.environ.get("KAGGLE_USERNAME") or not os.environ.get("KAGGLE_KEY"):
+        try:
+            from kaggle_secrets import UserSecretsClient
+            user_secrets = UserSecretsClient()
+            os.environ["KAGGLE_USERNAME"] = user_secrets.get_secret("KAGGLE_USERNAME")
+            os.environ["KAGGLE_KEY"] = user_secrets.get_secret("KAGGLE_KEY")
+        except Exception:
+            pass
+
     has_user = bool(os.environ.get("KAGGLE_USERNAME"))
     has_key = bool(os.environ.get("KAGGLE_KEY"))
     if has_user and has_key:
