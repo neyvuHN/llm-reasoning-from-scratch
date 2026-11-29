@@ -6,11 +6,18 @@
 
 ---
 
-## I. TỔNG QUAN NÂNG CẤP QUY MÔ (THE 200M+ TOKENS UPGRADE)
+## I. TỔNG HỢP CÁC QUYẾT ĐỊNH ĐÃ THỐNG NHẤT (KEY DECISIONS)
 
-Nhận định: Mô hình $M0_{\text{math}}$ 13.77M trước đây đã tích lũy tới **123.72 Triệu tokens**. Do đó, đối với mô hình mục tiêu **90M tham số** (gấp 6.5 lần về dung lượng biểu diễn), việc chỉ train 100M tokens là chưa xứng tầm. 
+Sau khi phản biện khoa học và thảo luận thực tế, toàn bộ kế hoạch triển khai mô hình 90M được chốt cố định các điểm cốt tử sau:
 
-Chúng ta chính thức nâng quy mô dữ liệu huấn luyện lên **~225 TRIỆU TOKENS** theo quy chuẩn mở rộng Chinchilla:
+### 1. Gộp Pre-training làm 1 vòng duy nhất (Joint Pre-training with Data Mixture)
+* Không chia nhỏ thành 2 giai đoạn tách rời để tránh:
+  - Hiện tượng **Quên thảm khốc (Catastrophic Forgetting)** về ngữ pháp và cấu trúc câu tự nhiên.
+  - Hiện tượng **Sốc Gradient / Sai lệch Learning Rate** khi phải reset scheduler giữa 2 phase.
+* Huấn luyện **1 chu kỳ Cosine Decay liền mạch** từ step 0 đến step cuối cùng.
+
+### 2. Nâng cấp Đậm đặc Dữ liệu Toán học (Quy mô Đỉnh cao ~225M Tokens)
+Nhận định: Mô hình $M0_{\text{math}}$ 13.77M trước đây đã tích lũy tới **123.72 Triệu tokens**. Do đó, đối với mô hình mục tiêu **90M tham số** (gấp 6.5 lần về dung lượng biểu diễn), dữ liệu huấn luyện chính thức được nâng lên **~225 TRIỆU TOKENS**:
 
 | Chỉ số Quy mô | Bản cũ (13.77M) | Kế hoạch ban đầu (100M) | **BẢN CHỐT CHÍNH THỨC (200M+)** |
 | :--- | :---: | :---: | :---: |
@@ -19,6 +26,18 @@ Chúng ta chính thức nâng quy mô dữ liệu huấn luyện lên **~225 TRI
 | **Dữ liệu Toán (Orca-Math)** | 40k bài (~17.2M tok) | 100k bài (~35M tok) | **180.000 bài toán (~65 Triệu tokens)**<br>*(Khai thác gần như toàn bộ 200k bài của Microsoft!)* |
 | **Dữ liệu SFT CoT (GSM8K)**| 7k bài $\times 10$ ep (~15M tok)| 7k bài $\times 8$ ep (~11M tok)| **7.000 bài $\times 10$ epochs (~15 Triệu tokens)** |
 | **TỔNG LƯỢNG DATA TRAIN** | **~123.72M tokens** | **~106M tokens** | **~225 TRIỆU TOKENS (Gấp đôi bản 13.77M cũ!)** |
+
+* **Bảo vệ tính toàn vẹn khoa học:** Tuyệt đối không đưa GSM8K raw vào giai đoạn Pre-train.
+
+### 3. Cơ chế Checkpoint Bền vững qua Kaggle Dataset API (Resilience Engine)
+* Tích hợp trực tiếp **Kaggle API Key** (`KAGGLE_USERNAME`, `KAGGLE_KEY` lưu trong Kaggle Secrets).
+* **Lưu cục bộ (Lớp 1):** Mỗi **200 steps** ghi đè checkpoint tạm vào `/kaggle/working/checkpoints/interim_checkpoint.pt`.
+* **Đồng bộ Cloud (Lớp 2):** Tự động đóng gói và tạo phiên bản mới lên **Kaggle Dataset riêng** (`llm-reasoning-90m-checkpoints`) mỗi **1.000 steps (~35–45 phút/lần)** hoặc ngay khi đạt **Best Validation Loss**.
+* **Hỗ trợ Cross-Session Auto-Resume:** Nếu phiên 12h bị ngắt, phiên sau chỉ cần bấm chạy là tự động tải checkpoint mới nhất về và train tiếp từ step đó, không bao giờ mất công train lại từ đầu.
+
+### 4. Kiến trúc Context Window chuẩn xác
+* Giữ nguyên `max_seq_len: 2304` cho cấu trúc RoPE và Rotary Embeddings cache.
+* Sử dụng `train_seq_len: 512` trong giai đoạn Pre-training (tối ưu tốc độ xử lý batch) và mở rộng lên `1024` trong giai đoạn CoT SFT.
 
 ---
 
@@ -66,6 +85,9 @@ model:
   weight_tying: true        # Chia sẻ ma trận Token Embeddings & LM Head
 ```
 
+* **Tổng tham số:** $\approx 89.8\text{M}$ parameters.
+* **Bộ nhớ tĩnh (Static VRAM):** Weights FP16 (~180MB) + Optimizer AdamW FP32 (~720MB) $\approx 1.1\text{GB}$/GPU (hoàn toàn an toàn trên 16GB của card T4).
+
 ---
 
 ## IV. LỘ TRÌNH THỰC THI CHI TIẾT 2 GIAI ĐOẠN
@@ -96,7 +118,7 @@ Với **225M tokens**, mô hình 90M được kỳ vọng sẽ tạo ra bước 
 | **Pass@1 (Sampling $T=0.8$)** | 2.78% | **~14.0% – 20.0%** | Nền tảng phân phối lời giải chất lượng cao |
 | **Pass@5 (Oracle Bound)** | 8.33% | **~35.0% – 45.0%** | Không gian tìm kiếm rộng mở cho Test-Time Compute |
 | **Majority Voting ($K=5$)** | 2.78% (Bão hòa do thiếu consensus)| **~22.0% – 28.0%** | Đồng thuận số đông phát huy sức mạnh tối đa |
-| **Best-of-N Combined ($N=5$)** | 1.86% (Reward Hacking) | **~25.0% – 32.0%** | Verifier số học lọc đúng lời giải chính xác |
+| **Best-of-N Combined ($N=5$)** | 1.86% (Bị Reward Hacking) | **~25.0% – 32.0%** | Verifier số học lọc đúng lời giải chính xác |
 
 ---
 
