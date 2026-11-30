@@ -51,8 +51,11 @@ def create_phase7_notebook() -> dict:
 
     # Step 1: Environment Diagnostics
     cells.append(make_cell("markdown", [
-        "### 1. Kiểm tra Phần cứng & GPU Accelerator",
-        "Đảm bảo đã chọn **Accelerator = GPU T4 x 2** (hoặc GPU T4 x 1) và **Internet = On**."
+        "### 1. Kiểm tra Phần cứng & Nạp Kaggle Secrets (GPU & API Tokens)",
+        "Đảm bảo đã chọn **Accelerator = GPU T4 x 2** (hoặc GPU T4 x 1) và **Internet = On**.\n",
+        "Nếu repository là Private hoặc muốn auto-sync kết quả lên Kaggle Dataset, hãy thêm các secret sau trong Kaggle Secrets:\n",
+        "- `GH_TOKEN`: GitHub Personal Access Token (để clone private repo)\n",
+        "- `KAGGLE_USERNAME` & `KAGGLE_KEY`: Kaggle API Credentials"
     ]))
 
     cells.append(make_cell("code", [
@@ -65,30 +68,54 @@ def create_phase7_notebook() -> dict:
         "print(f'Total GPUs Detected: {gpu_count}')",
         "for i in range(gpu_count):",
         "    print(f'  [GPU {i}] {torch.cuda.get_device_name(i)} (VRAM: {torch.cuda.get_device_properties(i).total_memory / 1e9:.2f} GB)')",
+        "",
+        "# Nạp Kaggle Secrets (GitHub & Kaggle API)",
+        "try:",
+        "    from kaggle_secrets import UserSecretsClient",
+        "    user_secrets = UserSecretsClient()",
+        "    os.environ['KAGGLE_USERNAME'] = user_secrets.get_secret('KAGGLE_USERNAME') or ''",
+        "    os.environ['KAGGLE_KEY'] = user_secrets.get_secret('KAGGLE_KEY') or ''",
+        "    if os.environ.get('KAGGLE_USERNAME') and os.environ.get('KAGGLE_KEY'):",
+        "        print('✅ Kaggle API Credentials loaded successfully!')",
+        "except Exception as e:",
+        "    print(f'Notice: Kaggle API credentials not found ({e}). Final outputs will be saved to /kaggle/working/.')",
     ]))
 
     # Step 2: Clone or Update Repository
     cells.append(make_cell("markdown", [
-        "### 2. Thiết lập Mã nguồn & Thư viện Dự án",
-        "Đồng bộ phiên bản mã nguồn mới nhất từ GitHub chứa đầy đủ module Phase 7 Benchmark."
+        "### 2. Thiết lập Mã nguồn & Cài đặt Thư viện",
+        "Tự động nạp GitHub Access Token (nếu có) để clone repo và cài đặt các thư viện phụ thuộc."
     ]))
 
     cells.append(make_cell("code", [
+        "!pip install -q pyyaml datasets tqdm scipy kaggle",
+        "",
         "import subprocess",
         "",
-        "REPO_URL = 'https://github.com/neyvuHN/llm-reasoning-from-scratch.git'",
         "REPO_DIR = '/kaggle/working/llm-reasoning-from-scratch'",
+        "repo_url = 'https://github.com/neyvuHN/llm-reasoning-from-scratch.git'",
+        "",
+        "try:",
+        "    from kaggle_secrets import UserSecretsClient",
+        "    user_secrets = UserSecretsClient()",
+        "    gh_token = user_secrets.get_secret('GH_TOKEN') or user_secrets.get_secret('GITHUB_TOKEN')",
+        "    if gh_token:",
+        "        repo_url = f'https://{gh_token}@github.com/neyvuHN/llm-reasoning-from-scratch.git'",
+        "        print('✅ Đã nạp GitHub Access Token thành công từ Kaggle Secrets!')",
+        "except Exception as e:",
+        "    print(f'Notice: Chạy với Public Repo URL ({e})')",
         "",
         "if not os.path.exists(REPO_DIR):",
         "    print('Cloning repository from GitHub...')",
-        "    subprocess.run(['git', 'clone', REPO_URL, REPO_DIR], check=True)",
+        "    subprocess.run(['git', 'clone', repo_url, REPO_DIR], check=True)",
         "else:",
         "    print('Pulling latest updates from GitHub...')",
-        "    subprocess.run(['git', '-C', REPO_DIR, 'pull', 'origin', 'main'], check=True)",
+        "    subprocess.run(['git', '-C', REPO_DIR, 'pull'], check=True)",
         "",
         "os.chdir(REPO_DIR)",
-        "sys.path.append(REPO_DIR)",
-        "print(f'Current Working Directory: {os.getcwd()}')",
+        "if REPO_DIR not in sys.path:",
+        "    sys.path.insert(0, REPO_DIR)",
+        "print(f'Active Working Directory: {os.getcwd()}')",
         "!git log -1 --oneline",
     ]))
 
@@ -244,6 +271,31 @@ def create_phase7_notebook() -> dict:
         "",
         "print(f'\\n✅ Hoàn tất! File deliverables sẵn sàng tại: {zip_target}')",
         "print(f'Kích thước file zip: {os.path.getsize(zip_target) / 1024 / 1024:.2f} MB')",
+        "",
+        "# Tùy chọn: Đồng bộ tự động lên Kaggle Dataset nếu có API Credentials",
+        "if os.environ.get('KAGGLE_USERNAME') and os.environ.get('KAGGLE_KEY'):",
+        "    try:",
+        "        print('\\n☁️ Đang đồng bộ deliverables lên Kaggle Dataset...')",
+        "        staging_dir = '/kaggle/working/kaggle_staging_deliverables'",
+        "        os.makedirs(staging_dir, exist_ok=True)",
+        "        shutil.copyfile(zip_target, os.path.join(staging_dir, 'phase7_final_deliverables.zip'))",
+        "        shutil.copyfile('results/phase7/phase7_final_benchmark_report.md', os.path.join(staging_dir, 'phase7_final_benchmark_report.md'))",
+        "        dataset_slug = 'llm-reasoning-90m-final-deliverables'",
+        "        meta_path = os.path.join(staging_dir, 'dataset-metadata.json')",
+        "        with open(meta_path, 'w') as mf:",
+        "            json.dump({",
+        "                'title': 'LLM Reasoning 90M Final Deliverables',",
+        "                'id': f\"{os.environ['KAGGLE_USERNAME']}/{dataset_slug}\",",
+        "                'licenses': [{'name': 'apache-2.0'}]",
+        "            }, mf, indent=2)",
+        "        res = subprocess.run(['kaggle', 'datasets', 'version', '-p', staging_dir, '-m', 'Final Phase 7 Benchmark Deliverables', '-d'], capture_output=True, text=True)",
+        "        if res.returncode != 0 and 'not found' in res.stderr.lower():",
+        "            subprocess.run(['kaggle', 'datasets', 'create', '-p', staging_dir, '-d'], check=True)",
+        "            print('✅ Created new Kaggle Dataset for final deliverables!')",
+        "        else:",
+        "            print('✅ Updated existing Kaggle Dataset with final deliverables!')",
+        "    except Exception as e:",
+        "        print(f'Kaggle Cloud sync notice: {e}')",
     ]))
 
     return {
