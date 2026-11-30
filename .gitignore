@@ -65,7 +65,8 @@ venv.bak/
 .idea/
 
 # Capstone Project Artifacts (lưu trên Kaggle Datasets/Drive, không commit nặng lên Git)
-artifacts/
+artifacts/*
+!artifacts/tokenizer/
 checkpoints/
 logs/
 results/

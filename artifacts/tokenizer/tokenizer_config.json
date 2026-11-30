@@ -1,0 +1,18 @@
+{
+  "format_version": "1.0.0",
+  "type": "byte_level_bpe",
+  "vocab_size": 300,
+  "target_vocab_size": 300,
+  "num_merges": 36,
+  "special_tokens": {
+    "<bos>": 0,
+    "<eos>": 1,
+    "<pad>": 2,
+    "<unk>": 3,
+    "<think>": 4,
+    "</think>": 5,
+    "<answer>": 6,
+    "</answer>": 7
+  },
+  "normalize_nfc": true
+}
