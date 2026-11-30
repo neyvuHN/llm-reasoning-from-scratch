@@ -251,7 +251,7 @@ def train_90m_cot_sft(
     base_checkpoint_loaded = False
 
     if auto_resume and not resume_checkpoint:
-        # Check if an interrupted SFT checkpoint exists in local or input mounts (exclude pretrain checkpoints)
+        # Check if an interrupted SFT checkpoint exists in local or input mounts
         sft_candidate = resilience.find_auto_resume_checkpoint(target_checkpoint="latest.pt")
         if not sft_candidate:
             sft_candidate = resilience.find_auto_resume_checkpoint(target_checkpoint="best_m2_90m.pt")
@@ -260,12 +260,17 @@ def train_90m_cot_sft(
                 peek = torch.load(sft_candidate, map_location="cpu", weights_only=False)
                 stage = str(peek.get("extra_meta", {}).get("stage", "")).lower()
                 mode = str(peek.get("extra_meta", {}).get("mode", "")).lower()
-                # Strictly require SFT stage to prevent resuming pretrain steps (e.g. step 6409)
-                if "sft" in stage or "sft" in mode or "cot" in stage:
+                step_val = peek.get("global_step", peek.get("step", 0))
+                
+                # Distinguish between Pre-train base model and SFT checkpoint
+                is_pretrain = "pretrain" in stage or "pretrain" in sft_candidate.lower() or step_val >= total_steps
+                
+                if not is_pretrain:
                     resume_checkpoint = sft_candidate
-                    print(f"🔄 Auto-discovered existing SFT checkpoint to resume: {resume_checkpoint}")
+                    print(f"🔄 Auto-discovered existing SFT checkpoint to resume: {resume_checkpoint} (Step {step_val})")
                 else:
-                    print(f"ℹ️ Found checkpoint is not SFT (stage='{stage}'). Will use as pre-trained base weights.")
+                    base_checkpoint = sft_candidate
+                    print(f"ℹ️ Discovered Pre-trained Base checkpoint: {base_checkpoint}. Will train SFT from Step 0.")
             except Exception as e:
                 print(f"[Notice] Candidate peek skipped ({e}), continuing base lookup.")
 
@@ -299,10 +304,15 @@ def train_90m_cot_sft(
         base_checkpoint_loaded = True
         print(f"✅ Successfully loaded 90M Pre-trained Base Weights from: {base_checkpoint}")
     else:
-        # Search Kaggle Resilience Engine for pretrain checkpoint (best_m0_90m.pt or latest.pt)
+        # Search Kaggle Resilience Engine or /kaggle/input for pretrain checkpoint
         candidate = resilience.find_auto_resume_checkpoint(target_checkpoint="best_m0_90m_weights.pt")
         if not candidate:
             candidate = resilience.find_auto_resume_checkpoint(target_checkpoint="best_m0_90m.pt")
+        if not candidate:
+            for p in glob.glob("/kaggle/input/**/best_m0_90m*.pt", recursive=True) + glob.glob("/kaggle/input/**/latest.pt", recursive=True):
+                if os.path.exists(p) and os.path.getsize(p) > 200 * 1024 * 1024:
+                    candidate = p
+                    break
         if candidate and os.path.exists(candidate):
             ckpt_mgr.load_checkpoint(candidate, model, optimizer=None, scheduler=None, scaler=None, device=device)
             base_checkpoint_loaded = True
