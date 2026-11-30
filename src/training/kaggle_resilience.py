@@ -263,6 +263,9 @@ class KaggleResilienceEngine:
         except Exception:
             pass
 
+        # Rotate older numbered checkpoints to prevent filling Kaggle disk (20GB limit)
+        self._rotate_checkpoints(max_keep=2)
+
         # Cloud Sync Execution
         if self.has_credentials and self.api is not None:
             version_note = f"[{self.stage.upper()}] Step {step} | Loss: {val_loss:.4f} | Tokens: {tokens_processed / 1e6:.1f}M"
@@ -274,17 +277,39 @@ class KaggleResilienceEngine:
                 self.wait_for_pending_sync(timeout=300)
                 self._push_to_kaggle_dataset(step, step_path, is_best, version_note)
             else:
-                # Background: wait for prior thread if running, then launch
-                self.wait_for_pending_sync(timeout=300)
-                t = threading.Thread(
-                    target=self._push_to_kaggle_dataset,
-                    args=(step, step_path, is_best, version_note),
-                    daemon=False,  # Non-daemon so main thread exit won't abruptly kill active I/O
-                )
-                self._active_sync_thread = t
-                t.start()
+                # Non-blocking background sync: never stall DDP training ranks
+                if self._active_sync_thread is not None and self._active_sync_thread.is_alive():
+                    print("[Resilience] Prior cloud sync in progress; skipping intermediate sync to maintain DDP throughput.")
+                else:
+                    t = threading.Thread(
+                        target=self._push_to_kaggle_dataset,
+                        args=(step, step_path, is_best, version_note),
+                        daemon=False,  # Non-daemon so main thread exit won't abruptly kill active I/O
+                    )
+                    self._active_sync_thread = t
+                    t.start()
 
         return step_path
+
+    def _rotate_checkpoints(self, max_keep: int = 2):
+        """Rotates out old numbered step checkpoints to prevent filling Kaggle disk (20GB limit)."""
+        pattern = os.path.join(self.local_checkpoint_dir, f"checkpoint_{self.stage}_step_*.pt")
+        ckpts = glob.glob(pattern)
+        if len(ckpts) > max_keep:
+            def extract_step(path):
+                try:
+                    return int(os.path.basename(path).split("_step_")[-1].replace(".pt", ""))
+                except Exception:
+                    return 0
+            ckpts.sort(key=extract_step)
+            for old_ckpt in ckpts[:-max_keep]:
+                try:
+                    os.remove(old_ckpt)
+                    old_weights = old_ckpt.replace(f"checkpoint_{self.stage}_step_", f"weights_{self.stage}_step_")
+                    if os.path.exists(old_weights):
+                        os.remove(old_weights)
+                except Exception:
+                    pass
 
     def wait_for_pending_sync(self, timeout: float = 300) -> bool:
         """Blocks until any in-flight cloud sync thread finishes."""

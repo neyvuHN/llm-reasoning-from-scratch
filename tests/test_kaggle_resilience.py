@@ -5,9 +5,14 @@ Verifies Tier 1 interim checkpoints, Tier 2 cloud sync staging, stage namespacin
 
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 import torch
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
 
 from src.model.transformer import TransformerLM
 from src.training.kaggle_resilience import KaggleResilienceEngine
