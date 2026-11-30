@@ -20,7 +20,7 @@ import json
 import os
 import sys
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -526,10 +526,14 @@ def run_phase7_benchmark(
     t08_flags = [1 if r["temp_curve"]["t08_pass1_correct"] else 0 for r in raw_records]
 
     # TTS T=0.4
+    p04_k1_flags = [1 if r["tts_t04"]["pass_at_1"] else 0 for r in raw_records]
+    p04_k3_flags = [1 if r["tts_t04"]["pass_at_3"] else 0 for r in raw_records]
+    p04_k5_flags = [1 if r["tts_t04"]["pass_at_5"] else 0 for r in raw_records]
     v04_k1_flags = [1 if r["tts_t04"]["voting_k1_correct"] else 0 for r in raw_records]
     v04_k3_flags = [1 if r["tts_t04"]["voting_k3_correct"] else 0 for r in raw_records]
     v04_k5_flags = [1 if r["tts_t04"]["voting_k5_correct"] else 0 for r in raw_records]
-    p04_k5_flags = [1 if r["tts_t04"]["pass_at_5"] else 0 for r in raw_records]
+    bon04_k1_flags = [1 if r["tts_t04"]["bon_combined_n1_correct"] else 0 for r in raw_records]
+    bon04_k3_flags = [1 if r["tts_t04"]["bon_combined_n3_correct"] else 0 for r in raw_records]
     bon04_k5_flags = [1 if r["tts_t04"]["bon_combined_n5_correct"] else 0 for r in raw_records]
 
     # TTS T=0.8
@@ -567,11 +571,14 @@ def run_phase7_benchmark(
             "T=0.8": compute_bootstrap_ci(t08_flags)[0],
         },
         "test_time_scaling_optimal_t04": {
-            "pass_at_1": compute_bootstrap_ci(t04_flags)[0],
+            "pass_at_1": compute_bootstrap_ci(p04_k1_flags)[0],
+            "pass_at_3": compute_bootstrap_ci(p04_k3_flags)[0],
             "pass_at_5": compute_bootstrap_ci(p04_k5_flags)[0],
             "voting_k1": compute_bootstrap_ci(v04_k1_flags)[0],
             "voting_k3": compute_bootstrap_ci(v04_k3_flags)[0],
             "voting_k5": compute_bootstrap_ci(v04_k5_flags)[0],
+            "bon_combined_n1": compute_bootstrap_ci(bon04_k1_flags)[0],
+            "bon_combined_n3": compute_bootstrap_ci(bon04_k3_flags)[0],
             "bon_combined_n5": compute_bootstrap_ci(bon04_k5_flags)[0],
         },
         "test_time_scaling_baseline_t08": {
