@@ -251,7 +251,7 @@ def train_90m_cot_sft(
     base_checkpoint_loaded = False
 
     if auto_resume and not resume_checkpoint:
-        # Check if an interrupted SFT checkpoint exists in local or input mounts
+        # Check if an interrupted SFT checkpoint exists in local or input mounts (exclude pretrain checkpoints)
         sft_candidate = resilience.find_auto_resume_checkpoint(target_checkpoint="latest.pt")
         if not sft_candidate:
             sft_candidate = resilience.find_auto_resume_checkpoint(target_checkpoint="best_m2_90m.pt")
@@ -260,9 +260,12 @@ def train_90m_cot_sft(
                 peek = torch.load(sft_candidate, map_location="cpu", weights_only=False)
                 stage = str(peek.get("extra_meta", {}).get("stage", "")).lower()
                 mode = str(peek.get("extra_meta", {}).get("mode", "")).lower()
-                if "sft" in stage or "sft" in mode or "next_batch_idx" in peek.get("extra_meta", {}) or "progress" in peek:
+                # Strictly require SFT stage to prevent resuming pretrain steps (e.g. step 6409)
+                if "sft" in stage or "sft" in mode or "cot" in stage:
                     resume_checkpoint = sft_candidate
                     print(f"🔄 Auto-discovered existing SFT checkpoint to resume: {resume_checkpoint}")
+                else:
+                    print(f"ℹ️ Found checkpoint is not SFT (stage='{stage}'). Will use as pre-trained base weights.")
             except Exception as e:
                 print(f"[Notice] Candidate peek skipped ({e}), continuing base lookup.")
 
@@ -270,13 +273,25 @@ def train_90m_cot_sft(
         ckpt_meta = ckpt_mgr.load_checkpoint(
             resume_checkpoint, model, optimizer=optimizer, scheduler=scheduler, scaler=scaler, device=device
         )
-        step = ckpt_meta.get("global_step", ckpt_meta.get("step", 0))
-        start_epoch = ckpt_meta.get("epoch", 0)
-        resume_batch_idx = ckpt_meta.get("progress", {}).get("next_batch_idx", 0)
-        best_val_loss = ckpt_meta.get("val_loss", float("inf"))
-        patience_counter = ckpt_meta.get("extra_meta", {}).get("patience_counter", 0)
+        ckpt_stage = str(ckpt_meta.get("extra_meta", {}).get("stage", "")).lower()
+        raw_step = ckpt_meta.get("global_step", ckpt_meta.get("step", 0))
+
+        if "pretrain" in ckpt_stage or raw_step >= total_steps:
+            print(f"ℹ️ Loaded checkpoint is from Pre-train stage (Step {raw_step}, Stage: '{ckpt_stage}'). Using as Base M0 Weights for SFT (Resetting step=0, epoch=0).")
+            step = 0
+            start_epoch = 0
+            resume_batch_idx = 0
+            best_val_loss = float("inf")
+            patience_counter = 0
+        else:
+            step = raw_step
+            start_epoch = ckpt_meta.get("epoch", 0)
+            resume_batch_idx = ckpt_meta.get("progress", {}).get("next_batch_idx", 0)
+            best_val_loss = ckpt_meta.get("val_loss", float("inf"))
+            patience_counter = ckpt_meta.get("extra_meta", {}).get("patience_counter", 0)
+            print(f"🔄 Resumed 90M CoT SFT from Step {step}, Epoch {start_epoch}, Batch {resume_batch_idx} (Val Loss: {best_val_loss:.4f})")
+
         base_checkpoint_loaded = True
-        print(f"🔄 Resumed 90M CoT SFT from Step {step}, Epoch {start_epoch}, Batch {resume_batch_idx} (Val Loss: {best_val_loss:.4f})")
     elif base_checkpoint and os.path.exists(base_checkpoint):
         ckpt_meta = ckpt_mgr.load_checkpoint(
             base_checkpoint, model, optimizer=None, scheduler=None, scaler=None, device=device
