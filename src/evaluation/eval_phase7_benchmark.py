@@ -91,7 +91,7 @@ def extract_ground_truth(item: Dict[str, Any], parser: GSM8KAnswerParser) -> Opt
 
 def run_phase7_benchmark(
     config_13m_path: str = "configs/model.yaml",
-    weights_13m_path: str = "checkpoints/sft_M2_checkpoints/sft_cot_m0_500k_best_weights.pt",
+    weights_13m_path: str = "checkpoints/sft_M2_checkpoints/sft_cot_m0_math_best_weights.pt",
     config_90m_path: str = "configs/model_90m.yaml",
     weights_90m_path: str = "checkpoints/sft_90m_cot/best_m2_90m_weights.pt",
     test_file: str = "data/processed/gsm8k_test.jsonl",
@@ -618,7 +618,7 @@ def run_phase7_benchmark(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run Phase 7 Benchmark on GSM8K Test Set.")
     parser.add_argument("--config_13m", type=str, default="configs/model.yaml")
-    parser.add_argument("--weights_13m", type=str, default="checkpoints/sft_M2_checkpoints/sft_cot_m0_500k_best_weights.pt")
+    parser.add_argument("--weights_13m", type=str, default="checkpoints/sft_M2_checkpoints/sft_cot_m0_math_best_weights.pt")
     parser.add_argument("--config_90m", type=str, default="configs/model_90m.yaml")
     parser.add_argument("--weights_90m", type=str, default="checkpoints/sft_90m_cot/best_m2_90m_weights.pt")
     parser.add_argument("--test_file", type=str, default="data/processed/gsm8k_test.jsonl")
