@@ -126,7 +126,7 @@ def create_phase7_notebook() -> dict:
     ]))
 
     cells.append(make_cell("code", [
-        "import glob, shutil",
+        "import glob, shutil, json, os",
         "",
         "# 1. Phục hồi Tokenizer",
         "local_tok_dir = 'artifacts/tokenizer'",
@@ -250,7 +250,7 @@ def create_phase7_notebook() -> dict:
     ]))
 
     cells.append(make_cell("code", [
-        "import zipfile",
+        "import zipfile, os, shutil, json, subprocess",
         "",
         "zip_target = '/kaggle/working/phase7_final_deliverables.zip'",
         "files_to_pack = [",
