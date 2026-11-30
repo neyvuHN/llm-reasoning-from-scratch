@@ -127,6 +127,7 @@ def train_90m_cot_sft(
     config_path: str = "configs/sft_90m.yaml",
     base_checkpoint: Optional[str] = None,
     resume_checkpoint: Optional[str] = None,
+    auto_resume: bool = False,
     max_steps: Optional[int] = None,
 ):
     config = load_yaml_config(config_path)
@@ -248,6 +249,22 @@ def train_90m_cot_sft(
     patience_counter = 0
 
     base_checkpoint_loaded = False
+
+    if auto_resume and not resume_checkpoint:
+        # Check if an interrupted SFT checkpoint exists in local or input mounts
+        sft_candidate = resilience.find_auto_resume_checkpoint(target_checkpoint="latest.pt")
+        if not sft_candidate:
+            sft_candidate = resilience.find_auto_resume_checkpoint(target_checkpoint="best_m2_90m.pt")
+        if sft_candidate and os.path.exists(sft_candidate):
+            try:
+                peek = torch.load(sft_candidate, map_location="cpu", weights_only=False)
+                stage = str(peek.get("extra_meta", {}).get("stage", "")).lower()
+                mode = str(peek.get("extra_meta", {}).get("mode", "")).lower()
+                if "sft" in stage or "sft" in mode or "next_batch_idx" in peek.get("extra_meta", {}) or "progress" in peek:
+                    resume_checkpoint = sft_candidate
+                    print(f"🔄 Auto-discovered existing SFT checkpoint to resume: {resume_checkpoint}")
+            except Exception as e:
+                print(f"[Notice] Candidate peek skipped ({e}), continuing base lookup.")
 
     if resume_checkpoint and os.path.exists(resume_checkpoint):
         ckpt_meta = ckpt_mgr.load_checkpoint(
@@ -421,6 +438,7 @@ if __name__ == "__main__":
     parser.add_argument("--config", type=str, default="configs/sft_90m.yaml")
     parser.add_argument("--base_checkpoint", type=str, default=None, help="Base pre-trained 90M checkpoint")
     parser.add_argument("--resume", type=str, default=None, help="Resume interrupted SFT run")
+    parser.add_argument("--auto_resume", action="store_true", default=False, help="Auto-resume interrupted SFT run")
     parser.add_argument("--max_steps", type=int, default=None, help="Override SFT steps")
     args = parser.parse_args()
 
@@ -428,5 +446,6 @@ if __name__ == "__main__":
         config_path=args.config,
         base_checkpoint=args.base_checkpoint,
         resume_checkpoint=args.resume,
+        auto_resume=args.auto_resume,
         max_steps=args.max_steps,
     )

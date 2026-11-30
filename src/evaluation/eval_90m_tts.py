@@ -143,8 +143,16 @@ def run_90m_tts_evaluation(
 
     for idx, item in enumerate(eval_subset):
         q = item.get("question", "")
-        ground_truth_raw = item.get("answer", "")
-        gt_answer = parser.extract_answer(ground_truth_raw, strict=False)
+        # Robustly extract ground truth answer across various GSM8K dataset schemas:
+        gt_answer = None
+        if "final_answer" in item and item["final_answer"] is not None:
+            gt_answer = parser.normalize_answer(str(item["final_answer"]))
+        elif "ground_truth_answer" in item and item["ground_truth_answer"] is not None:
+            gt_answer = parser.normalize_answer(str(item["ground_truth_answer"]))
+        elif "completion" in item and item["completion"]:
+            gt_answer = parser.extract_answer(item["completion"], strict=False)
+        elif "answer" in item and item["answer"]:
+            gt_answer = parser.extract_answer(item["answer"], strict=False)
 
         # Standardized prompt aligned 100% with SFT training distribution:
         prompt = f"<bos>Question:\n{q}\n\nSolution:\n"
@@ -165,6 +173,9 @@ def run_90m_tts_evaluation(
         is_greedy_correct = parser.is_exact_match(greedy_pred, gt_answer, strict=False) if (greedy_pred and gt_answer) else False
         if is_greedy_correct:
             greedy_correct += 1
+
+        if idx < 3 or (idx + 1) % 50 == 0:
+            print(f"  [Sample {idx+1}] GT: '{gt_answer}' | Pred: '{greedy_pred}' | Greedy Correct: {is_greedy_correct}")
 
         # 2. Sample Pool (T=0.8, top_p=0.95)
         candidates: List[CandidateTrace] = []

@@ -183,6 +183,30 @@ class KaggleResilienceEngine:
 
         return path
 
+    def clean_disk_space_if_low(self, min_free_gb: float = 3.5):
+        """Ensures sufficient disk space before creating large checkpoints (prevents iostream error)."""
+        try:
+            total, used, free = shutil.disk_usage(self.local_checkpoint_dir)
+            free_gb = free / (1024**3)
+            if free_gb < min_free_gb:
+                print(f"[Resilience Disk Safety] Free disk space is low ({free_gb:.2f} GB < {min_free_gb} GB). Pruning old checkpoints and staging cache...")
+                # 1. Prune staging files
+                for f in glob.glob(os.path.join(self.staging_dir, "*.pt")):
+                    try:
+                        os.remove(f)
+                    except Exception:
+                        pass
+                # 2. Prune old step checkpoints keeping at most 1
+                self._rotate_checkpoints(max_keep=1)
+                # 3. Clean any orphaned .tmp files from prior interrupted saves
+                for tmp_f in glob.glob(os.path.join(self.local_checkpoint_dir, "*.tmp")):
+                    try:
+                        os.remove(tmp_f)
+                    except Exception:
+                        pass
+        except Exception as e:
+            print(f"[Resilience Disk Safety Warning] Disk check encountered non-fatal error: {e}")
+
     def save_and_sync_checkpoint(
         self,
         model: torch.nn.Module,
@@ -202,6 +226,9 @@ class KaggleResilienceEngine:
         Tier 2: Periodic full save & Cloud Sync every cloud_sync_steps or on Best Val Loss.
         Namespaces filenames by stage (M0 pretrain vs M2 SFT) to prevent overwriting.
         """
+        # Ensure free disk space before attempting to serialize 1.1GB checkpoint
+        self.clean_disk_space_if_low(min_free_gb=3.5)
+
         next_batch_idx = extra_meta.get("next_batch_idx", 0) if extra_meta else 0
 
         # Namespaced filenames
@@ -291,7 +318,7 @@ class KaggleResilienceEngine:
 
         return step_path
 
-    def _rotate_checkpoints(self, max_keep: int = 2):
+    def _rotate_checkpoints(self, max_keep: int = 1):
         """Rotates out old numbered step checkpoints to prevent filling Kaggle disk (20GB limit)."""
         pattern = os.path.join(self.local_checkpoint_dir, f"checkpoint_{self.stage}_step_*.pt")
         ckpts = glob.glob(pattern)
@@ -378,6 +405,13 @@ class KaggleResilienceEngine:
                 print(f"☁️ [Resilience Cloud Sync] Successfully uploaded version: {version_notes} to {self.full_dataset_id}!")
             except Exception as e:
                 print(f"[Resilience Cloud Sync Warning] Failed to push to Kaggle Dataset ({e}). Local checkpoint remains safe.")
+            finally:
+                # Clean up staging heavy checkpoints to keep disk usage lean (< 50MB instead of 2.5GB)
+                for f in glob.glob(os.path.join(self.staging_dir, "*.pt")):
+                    try:
+                        os.remove(f)
+                    except Exception:
+                        pass
 
     def find_auto_resume_checkpoint(self, target_checkpoint: Optional[str] = None) -> Optional[str]:
         """
