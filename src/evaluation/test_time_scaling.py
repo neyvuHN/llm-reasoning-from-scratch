@@ -702,6 +702,175 @@ class TestTimeScalingEvaluator:
 
         return self.compute_metrics_from_pools(pools)
 
+    def evaluate_dual_temperatures(
+        self,
+        samples: List[Dict[str, Any]],
+        max_samples: Optional[int] = None,
+        max_new_tokens: int = 256,
+        temperatures: Tuple[float, float] = (0.4, 0.8),
+        sampling_top_p: float = 0.95,
+        use_cache: bool = True,
+        verbose: bool = True,
+        log_writer: Optional[Any] = None,
+        log_interval: int = 10,
+        tb_prefix_t1: str = "TTS_T04",
+        tb_prefix_t2: str = "TTS_T08",
+    ) -> Tuple[TestTimeScalingResult, TestTimeScalingResult]:
+        """
+        Evaluates test-time scaling across two temperatures (default: T=0.4 and T=0.8) simultaneously.
+        Greedy baseline is executed only ONCE per sample to prevent redundant computation.
+        Synchronizes random seeds across both temperatures for scientific apples-to-apples comparison.
+        """
+        if max_samples is not None:
+            samples = samples[:max_samples]
+
+        total = len(samples)
+        if total == 0:
+            return (
+                TestTimeScalingResult(total_samples=0, k_values=self.k_values),
+                TestTimeScalingResult(total_samples=0, k_values=self.k_values),
+            )
+
+        t1, t2 = temperatures
+        max_k = max(self.k_values)
+        is_cuda = self.engine.device.type == "cuda"
+
+        pools_t1: List[SampleCandidatePool] = []
+        pools_t2: List[SampleCandidatePool] = []
+
+        for i, s in enumerate(samples):
+            question = s.get("question", "")
+            gt_raw = s.get("final_answer", s.get("answer", s.get("ground_truth_answer", "")))
+            if "####" in str(gt_raw):
+                gt_answer = str(gt_raw).rsplit("####", 1)[-1].strip()
+            else:
+                gt_answer = str(gt_raw).strip()
+
+            prompt_text = f"<bos>Question:\n{question}\n\nSolution:\n"
+
+            # 1. Greedy candidate (computed once)
+            greedy_config = GenerationConfig(
+                max_new_tokens=max_new_tokens,
+                use_cache=use_cache,
+                temperature=0.0,
+                do_sample=False,
+                stop_token_ids=self.stop_token_ids,
+            )
+            if is_cuda:
+                torch.cuda.synchronize(self.engine.device)
+            t0 = time.perf_counter()
+            greedy_gen = self.engine.generate(prompt_text, config=greedy_config)
+            if is_cuda:
+                torch.cuda.synchronize(self.engine.device)
+            greedy_lat = time.perf_counter() - t0
+
+            greedy_text = greedy_gen.generated_text or ""
+            if not greedy_text and greedy_gen.generated_ids:
+                try:
+                    greedy_text = self.tokenizer.decode(greedy_gen.generated_ids)
+                except Exception:
+                    greedy_text = ""
+
+            greedy_reas_tokens = 0
+            greedy_reas_txt = GSM8KAnswerParser.extract_reasoning(greedy_text)
+            if greedy_reas_txt:
+                greedy_reas_tokens = len(self.tokenizer.encode(greedy_reas_txt, add_bos=False, add_eos=False))
+
+            greedy_cand = CandidateTrace.from_raw_generation(
+                candidate_id=-1,
+                raw_text=greedy_text,
+                prompt=prompt_text,
+                seed=None,
+                reasoning_tokens=greedy_reas_tokens,
+                generated_tokens=len(greedy_gen.generated_ids),
+                latency_s=greedy_lat,
+            )
+
+            # Helper to generate a candidate pool for a given temperature
+            def _generate_pool_for_temp(temp: float) -> List[CandidateTrace]:
+                cands: List[CandidateTrace] = []
+                for cand_idx in range(max_k):
+                    seed = self.candidate_seeds[cand_idx] if cand_idx < len(self.candidate_seeds) else 42 + cand_idx
+                    s_config = GenerationConfig(
+                        max_new_tokens=max_new_tokens,
+                        use_cache=use_cache,
+                        temperature=temp,
+                        top_p=sampling_top_p,
+                        do_sample=True,
+                        seed=seed,
+                        stop_token_ids=self.stop_token_ids,
+                    )
+                    if is_cuda:
+                        torch.cuda.synchronize(self.engine.device)
+                    t_start = time.perf_counter()
+                    s_gen = self.engine.generate(prompt_text, config=s_config)
+                    if is_cuda:
+                        torch.cuda.synchronize(self.engine.device)
+                    s_lat = time.perf_counter() - t_start
+
+                    s_text = s_gen.generated_text or ""
+                    if not s_text and s_gen.generated_ids:
+                        try:
+                            s_text = self.tokenizer.decode(s_gen.generated_ids)
+                        except Exception:
+                            s_text = ""
+
+                    s_reas_tokens = 0
+                    s_reas_txt = GSM8KAnswerParser.extract_reasoning(s_text)
+                    if s_reas_txt:
+                        s_reas_tokens = len(self.tokenizer.encode(s_reas_txt, add_bos=False, add_eos=False))
+
+                    cands.append(
+                        CandidateTrace.from_raw_generation(
+                            candidate_id=cand_idx,
+                            raw_text=s_text,
+                            prompt=prompt_text,
+                            seed=seed,
+                            reasoning_tokens=s_reas_tokens,
+                            generated_tokens=len(s_gen.generated_ids),
+                            latency_s=s_lat,
+                        )
+                    )
+                return cands
+
+            # 2. Generate T1 and T2 pools
+            cands_t1 = _generate_pool_for_temp(t1)
+            cands_t2 = _generate_pool_for_temp(t2)
+
+            pools_t1.append(
+                SampleCandidatePool(
+                    sample_id=i,
+                    question=question,
+                    ground_truth=gt_answer,
+                    greedy_candidate=greedy_cand,
+                    candidates=cands_t1,
+                )
+            )
+            pools_t2.append(
+                SampleCandidatePool(
+                    sample_id=i,
+                    question=question,
+                    ground_truth=gt_answer,
+                    greedy_candidate=greedy_cand,
+                    candidates=cands_t2,
+                )
+            )
+
+            # Live Periodic TensorBoard Logging
+            if log_writer is not None and ((i + 1) % log_interval == 0 or (i + 1) == total):
+                res_t1_running = self.compute_metrics_from_pools(pools_t1)
+                res_t2_running = self.compute_metrics_from_pools(pools_t2)
+                res_t1_running.log_to_tensorboard(log_writer, global_step=i + 1, prefix=tb_prefix_t1)
+                res_t2_running.log_to_tensorboard(log_writer, global_step=i + 1, prefix=tb_prefix_t2)
+
+            if verbose and ((i + 1) % 5 == 0 or (i + 1) == total):
+                print(f"Generated dual-temp pools (T={t1}, T={t2}) for sample [{i+1}/{total}]...")
+
+        return (
+            self.compute_metrics_from_pools(pools_t1),
+            self.compute_metrics_from_pools(pools_t2),
+        )
+
     def compute_metrics_from_pools(
         self,
         pools: List[SampleCandidatePool],

@@ -232,6 +232,48 @@ class TestTestTimeScalingMetrics(unittest.TestCase):
             self.assertIn("best_of_n", lines[0]["decisions"])
             self.assertIn("observed_pass_at_k", lines[0]["decisions"])
 
+    def test_evaluate_dual_temperatures(self):
+        engine = MagicMock()
+        engine.device.type = "cpu"
+
+        # Mock generation response
+        def mock_generate(prompt, config):
+            res = MagicMock()
+            res.generated_text = "<think>2+2=<<2+2=4>>4</think><answer>4</answer>"
+            res.generated_ids = [1, 2, 3]
+            return res
+
+        engine.generate.side_effect = mock_generate
+
+        tokenizer = MagicMock()
+        tokenizer.special_tokens = {"</answer>": 100, "<eos>": 101}
+        tokenizer.encode.return_value = [1, 2]
+
+        evaluator = TestTimeScalingEvaluator(
+            engine=engine,
+            tokenizer=tokenizer,
+            k_values=[1, 3],
+            candidate_seeds=[42, 43, 44],
+        )
+
+        samples = [
+            {"question": "What is 2+2?", "final_answer": "4"},
+            {"question": "What is 3+1?", "final_answer": "4"},
+        ]
+
+        res_t04, res_t08 = evaluator.evaluate_dual_temperatures(
+            samples=samples,
+            temperatures=(0.4, 0.8),
+            verbose=False,
+        )
+
+        self.assertEqual(res_t04.total_samples, 2)
+        self.assertEqual(res_t08.total_samples, 2)
+        self.assertAlmostEqual(res_t04.greedy_flexible_acc, 1.0)
+        self.assertAlmostEqual(res_t08.greedy_flexible_acc, 1.0)
+        self.assertAlmostEqual(res_t04.voting_flexible_acc[3], 1.0)
+        self.assertAlmostEqual(res_t08.voting_flexible_acc[3], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
