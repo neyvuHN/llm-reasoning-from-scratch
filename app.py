@@ -195,24 +195,44 @@ def handle_faithfulness_intervene(
 
 
 def handle_kv_scale_change(scale_label: str):
-    fig, df, status = load_kv_benchmark(REPO_ROOT, scale_label)
-    return fig, df, status
+    fig, gallery, df, status = load_kv_benchmark(REPO_ROOT, scale_label)
+    return fig, gallery, df, status
 
 
-def handle_live_kv_run(scale_label: str, context_len: int) -> str:
-    res = run_live_kv_benchmark(
-        manager=get_manager(),
-        scale_label=scale_label,
-        context_length=int(context_len),
-        new_tokens=32,
+def handle_live_kv_run(
+    scale_label: str,
+    context_len: int,
+    progress=gr.Progress(track_tqdm=False),
+):
+    ctx_val = int(context_len)
+    yield (
+        f"⏳ **Đang chạy Live KV Cache Micro-Benchmark** (`{scale_label}`, `L={ctx_val}`, `+32 tokens`)...\n\n"
+        f"*Đang nạp mô hình và đo độ trễ KV Cache ON vs OFF (với `L >= 1024`, chế độ KV Cache OFF phải tính lại toàn bộ ngữ cảnh ở mỗi bước nên có thể mất 10–60 giây). Vui lòng đợi...*",
+        gr.update(value="⏳ Đang chạy Benchmark...", interactive=False),
     )
-    return (
-        f"### ⚡ Kết quả Live KV Cache Micro-Benchmark ({res.scale_label}, L={res.context_length}, +{res.new_tokens} tokens)\n"
-        f"| Chế độ | Decode Latency (ms) | Decode Throughput (tok/s) |\n"
-        f"|--------|---------------------|---------------------------|\n"
-        f"| **KV Cache ON** | `{res.cache_on_decode_ms} ms` | `{res.cache_on_throughput_tok_s} tok/s` |\n"
-        f"| **KV Cache OFF** | `{res.cache_off_decode_ms} ms` | `{res.cache_off_throughput_tok_s} tok/s` |\n\n"
-        f"**🚀 Speedup: `{res.speedup_factor}x`**"
+    progress(0.2, desc=f"Đang chạy benchmark {scale_label} (L={ctx_val})...")
+    try:
+        res = run_live_kv_benchmark(
+            manager=get_manager(),
+            scale_label=scale_label,
+            context_length=ctx_val,
+            new_tokens=32,
+        )
+        progress(1.0, desc="Hoàn tất!")
+        output_md = (
+            f"### ⚡ Kết quả Live KV Cache Micro-Benchmark ({res.scale_label}, L={res.context_length}, +{res.new_tokens} tokens)\n"
+            f"| Chế độ | Decode Latency (ms) | Decode Throughput (tok/s) |\n"
+            f"|--------|---------------------|---------------------------|\n"
+            f"| **KV Cache ON** | `{res.cache_on_decode_ms} ms` | `{res.cache_on_throughput_tok_s} tok/s` |\n"
+            f"| **KV Cache OFF** | `{res.cache_off_decode_ms} ms` | `{res.cache_off_throughput_tok_s} tok/s` |\n\n"
+            f"**🚀 Speedup: `{res.speedup_factor}x`**"
+        )
+    except Exception as exc:
+        output_md = f"❌ **Lỗi khi chạy Live KV Cache Benchmark:** `{exc}`"
+
+    yield (
+        output_md,
+        gr.update(value="⚡ Run Live Comparison (ON vs OFF)", interactive=True),
     )
 
 
@@ -223,9 +243,11 @@ def build_app() -> gr.Blocks:
     default_cot = cot_ckpt_names[-1] if cot_ckpt_names else all_ckpt_names[-1]
     default_prompt = SAMPLE_PROBLEMS[0]["prompt"]
 
-    train_fig, train_status = load_training_curves(REPO_ROOT)
-    kv_fig_init, kv_df_init, kv_status_init = load_kv_benchmark(REPO_ROOT, "13.77M Baseline")
-    tts_gallery, tts_df, tts_temp_fig, tts_status = load_tts_scaling(REPO_ROOT)
+    train_fig, train_gallery, train_df, train_status = load_training_curves(REPO_ROOT)
+    kv_fig_init, kv_gallery_init, kv_df_init, kv_status_init = load_kv_benchmark(
+        REPO_ROOT, "13.77M (Math)"
+    )
+    tts_gallery, tts_df, tts_verifier_df, tts_temp_fig, tts_status = load_tts_scaling(REPO_ROOT)
 
     with gr.Blocks(title="LLM Reasoning From Scratch — Capstone Dashboard") as demo:
         gr.Markdown(
@@ -357,24 +379,41 @@ def build_app() -> gr.Blocks:
 
         # TAB 3: TRAINING LOSS & CONVERGENCE
         with gr.Tab("Tab 3: Training Loss Curves"):
-            gr.Markdown(f"### 📉 Đường cong Hội tụ Huấn luyện\n*{train_status}*")
-            gr.Plot(value=train_fig, label="Pre-training & SFT CoT Convergence")
+            gr.Markdown(f"### 📉 Đường cong Hội tụ Huấn luyện (Toàn bộ Pre-train & SFT)\n*{train_status}*")
+            gr.Plot(value=train_fig, label="Tổng hợp Val Loss từ TensorBoard & CSV (logs/)")
+            gr.Dataframe(value=train_df, label="Bảng tổng hợp các mốc Training Loss & Perplexity")
+            if train_gallery:
+                gr.Gallery(
+                    value=train_gallery,
+                    label="Biểu đồ chính thức (reports/figures/)",
+                    columns=2,
+                )
 
         # TAB 4: KV CACHE PROFILING BENCHMARK
         with gr.Tab("Tab 4: KV Cache Profiling (M2)"):
-            gr.Markdown("### ⚡ Tầng 1: Benchmark Chuẩn Tesla T4 (Từ CSV thực tế)")
+            gr.Markdown("### ⚡ Tầng 1: Benchmark Chuẩn Tesla T4 (Từ CSV & Biểu đồ chính thức)")
             kv_scale_radio = gr.Radio(
-                choices=["13.77M Baseline", "90M Scale-up"],
-                value="13.77M Baseline",
-                label="Chọn quy mô mô hình",
+                choices=[
+                    "13.77M (500k)",
+                    "13.77M (Math)",
+                    "90M Scale-up",
+                    "13.77M vs 90M Comparison",
+                ],
+                value="13.77M (Math)",
+                label="Chọn quy mô / đối chứng",
             )
             kv_status_md = gr.Markdown(value=f"*{kv_status_init}*")
-            kv_plot = gr.Plot(value=kv_fig_init, label="KV Cache 2x2 Profiling Grid")
+            kv_plot = gr.Plot(value=kv_fig_init, label="KV Cache Profiling Grid")
+            kv_gallery = gr.Gallery(
+                value=kv_gallery_init,
+                label="Biểu đồ KV Cache chính thức (Throughput, TPOT, TTFT, VRAM, Speedup)",
+                columns=3,
+            )
             kv_table = gr.Dataframe(value=kv_df_init, label="Số liệu chi tiết")
             kv_scale_radio.change(
                 handle_kv_scale_change,
                 inputs=kv_scale_radio,
-                outputs=[kv_plot, kv_table, kv_status_md],
+                outputs=[kv_plot, kv_gallery, kv_table, kv_status_md],
             )
 
             gr.Markdown("### 🔥 Tầng 2: Live KV Cache Micro-Benchmark (Chạy trực tiếp)")
@@ -385,7 +424,7 @@ def build_app() -> gr.Blocks:
                     label="Model Scale",
                 )
                 live_kv_ctx = gr.Dropdown(
-                    choices=[128, 256, 512],
+                    choices=[128, 256, 512, 1024, 2048],
                     value=128,
                     label="Context Length (L)",
                 )
@@ -394,18 +433,28 @@ def build_app() -> gr.Blocks:
             btn_live_kv.click(
                 handle_live_kv_run,
                 inputs=[live_kv_scale, live_kv_ctx],
-                outputs=live_kv_md,
+                outputs=[live_kv_md, btn_live_kv],
+                show_progress="full",
             )
 
         # TAB 5: TEST-TIME SCALING & TEMPERATURE CURVES
         with gr.Tab("Tab 5: Test-Time Scaling Curves (M4)"):
-            gr.Markdown(f"### 📊 Kết quả Test-Time Scaling & Temperature Sensitivity\n*{tts_status}*")
-            gr.Dataframe(value=tts_df, label="Bảng tổng hợp Benchmark (90M GSM8K Test)")
+            gr.Markdown(
+                f"### 📊 Đối chuẩn Song song: 13.77M Math vs 90M Scale-up (GSM8K Official Test, N=1,319)\n*{tts_status}*"
+            )
+            with gr.Row():
+                gr.Dataframe(value=tts_df, label="Bảng 1: Test-Time Scaling (13.77M Math vs 90M)")
+                gr.Dataframe(value=tts_verifier_df, label="Bảng 2: Verifier Ablation (13.77M Math vs 90M)")
             if tts_temp_fig is not None:
-                gr.Plot(value=tts_temp_fig, label="Temperature Sensitivity Curve")
+                gr.Plot(value=tts_temp_fig, label="Temperature Sensitivity Curve (90M)")
             if tts_gallery:
-                gr.Gallery(value=tts_gallery, label="Biểu đồ Test-Time Scaling", columns=2)
+                gr.Gallery(
+                    value=tts_gallery,
+                    label="Toàn bộ biểu đồ Test-Time Scaling (reports/figures & results/figures)",
+                    columns=2,
+                )
 
+    demo.queue()
     return demo
 
 

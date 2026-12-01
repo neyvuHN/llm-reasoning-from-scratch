@@ -92,26 +92,28 @@ def test_counterfactual_intervention_verdicts_and_validation():
 
 
 def test_artifact_loaders_real_data_and_graceful_missing_dir(tmp_path: Path):
-    fig_train, status_train = load_training_curves(REPO_ROOT)
+    fig_train, train_gallery, train_df, status_train = load_training_curves(REPO_ROOT)
     assert fig_train is not None
+    assert len(train_gallery) >= 2
+    assert len(train_df) >= 7
     assert "logs" in status_train
 
-    fig_13m, df_13m, _ = load_kv_benchmark(REPO_ROOT, "13.77M Baseline")
-    assert fig_13m is not None
-    assert not df_13m.empty
+    for label in ["13.77M (500k)", "13.77M (Math)", "90M Scale-up", "13.77M vs 90M Comparison"]:
+        fig_kv, kv_gal, df_kv, _ = load_kv_benchmark(REPO_ROOT, label)
+        assert fig_kv is not None
+        assert len(kv_gal) >= 1
+        assert not df_kv.empty
 
-    fig_90m, df_90m, _ = load_kv_benchmark(REPO_ROOT, "90M Scale-up")
-    assert fig_90m is not None
-    assert not df_90m.empty
-
-    gallery, tts_df, temp_fig, _ = load_tts_scaling(REPO_ROOT)
-    assert len(gallery) >= 1
-    assert not tts_df.empty
+    gallery, tts_df, verifier_df, temp_fig, _ = load_tts_scaling(REPO_ROOT)
+    assert len(gallery) >= 5
+    assert len(tts_df) >= 7
+    assert len(verifier_df) == 4
     assert temp_fig is not None
 
     # Graceful degradation on empty workspace
-    fig_missing, df_missing, msg_missing = load_kv_benchmark(tmp_path, "13.77M Baseline")
+    fig_missing, gal_missing, df_missing, msg_missing = load_kv_benchmark(tmp_path, "13.77M (Math)")
     assert fig_missing is None
+    assert gal_missing == []
     assert df_missing.empty
     assert "Diagnostic" in msg_missing
 

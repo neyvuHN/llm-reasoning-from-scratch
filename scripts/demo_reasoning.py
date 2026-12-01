@@ -1,4 +1,4 @@
-`"""
+"""
 Offline Terminal CLI Fallback (Full Feature Parity with app.py).
 Uses `rich` when available with a clean ANSI fallback. 100% offline.
 """
@@ -160,8 +160,8 @@ def _flow_live_kv(manager: LazyModelManager, input_fn: Callable[[str], str] = in
     _print_header("4. Live KV Cache Micro-Benchmark")
     scale_raw = input_fn("Chọn quy mô ([1] 13.77M, [2] 90M) [1]: ").strip() or "1"
     scale = "90M" if scale_raw == "2" else "13.77M"
-    ctx_raw = input_fn("Chọn Context Length (128 / 256 / 512) [128]: ").strip() or "128"
-    ctx = int(ctx_raw) if ctx_raw in {"128", "256", "512"} else 128
+    ctx_raw = input_fn("Chọn Context Length (128 / 256 / 512 / 1024 / 2048) [128]: ").strip() or "128"
+    ctx = int(ctx_raw) if ctx_raw in {"128", "256", "512", "1024", "2048"} else 128
 
     res = run_live_kv_benchmark(manager, scale_label=scale, context_length=ctx, new_tokens=32)
     if HAS_RICH:
