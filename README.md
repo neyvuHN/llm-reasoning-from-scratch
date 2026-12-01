@@ -35,6 +35,17 @@ flowchart LR
 
 ---
 
+## 📄 Quy chuẩn Trình bày Báo cáo (IEEE Paper Format)
+
+Báo cáo khoa học của dự án được trình bày theo **chuẩn định dạng IEEE** (bố cục 2 cột). Theo quy chuẩn của IEEE, toàn bộ hình ảnh (`Figures`) và bảng biểu (`Tables`) đều được căn đặt ở **đầu hoặc cuối cột/trang**, thay vì chèn trực tiếp vào giữa khối văn bản:
+
+> *"Place any figures, tables, and equations at the top or bottom of a column, rather than in the middle."*  
+> — Nguồn: **[Scribbr — IEEE Paper Format](https://www.scribbr.com/ieee/ieee-paper-format/)**
+
+* **Template IEEE tham chiếu (đã lưu trong repo):** [`reports/IEEE-paper-format-template.docx`](reports/IEEE-paper-format-template.docx)
+
+---
+
 ## ⚡ Tái lập Kết quả Một Chạm (One-Click Reproduction)
 
 ### 1. Cài đặt môi trường
