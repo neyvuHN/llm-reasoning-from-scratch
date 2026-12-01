@@ -1,9 +1,9 @@
 {
   "format_version": "1.0.0",
   "type": "byte_level_bpe",
-  "vocab_size": 300,
-  "target_vocab_size": 300,
-  "num_merges": 36,
+  "vocab_size": 8192,
+  "target_vocab_size": 8192,
+  "num_merges": 7928,
   "special_tokens": {
     "<bos>": 0,
     "<eos>": 1,
